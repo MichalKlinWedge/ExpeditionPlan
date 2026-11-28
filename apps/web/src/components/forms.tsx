@@ -1,6 +1,6 @@
 "use client";
 
-import { ageOn, ID_DOCUMENT, ID_DOCUMENT_VALID, type IdDocument, idDocumentProblem, transportPlan } from "@expeditionplan/core";
+import { ageOn, ID_DOCUMENT, ID_DOCUMENT_VALID, ID_NUMBER_MAX, idDocumentProblem, transportPlan } from "@expeditionplan/core";
 import { useActionState, useId, useState, useTransition } from "react";
 
 import { acceptInvite, addTraveler, createInvite, createTrip, type FormState, importSamples, importTripFile, removeTraveler, removeTrip, updateTraveler } from "@/app/actions";
@@ -102,9 +102,15 @@ export type Traveler = {
   passport_until: string | null;
   id_card_until: string | null;
   ekuz_until: string | null;
+  /** Numery dokumentów (`traveler_id_numbers`): są tylko, gdy RLS pozwala je zobaczyć — organizatorowi, edytorowi i samej osobie. */
+  passport_no?: string | null;
+  id_card_no?: string | null;
+  ekuz_no?: string | null;
 };
 
 type TripRange = { start: string; end: string };
+
+const documentHint = "U osoby z kontem uzupełni się też w jej innych wyjazdach, gdzie pole jest puste. Numery widzi tylko organizator, edytor i sama osoba.";
 type TripPlace = { id: string; ref: string; name: string };
 
 /** Nowy uczestnik albo edycja istniejącego (`traveler`) — te same pola, inna akcja. */
@@ -164,17 +170,29 @@ export function TravelerForm({ tripId, trip, guardians, places, traveler, onDone
         Jedzie do
         <input name="toDate" type="date" min={trip.start} max={trip.end} className={input} defaultValue={traveler?.to_date ?? ""} />
       </label>
-      <label className={label} title="Tylko data, bez numeru. U osoby z kontem uzupełni się też w jej innych wyjazdach, gdzie pole jest puste.">
+      <label className={label} title={documentHint}>
         Paszport ważny do
         <input name="passportUntil" type="date" className={input} defaultValue={traveler?.passport_until ?? ""} />
       </label>
-      <label className={label} title="Tylko data, bez numeru. U osoby z kontem uzupełni się też w jej innych wyjazdach, gdzie pole jest puste.">
+      <label className={label} title={documentHint}>
+        Nr paszportu
+        <input name="passportNo" maxLength={ID_NUMBER_MAX} autoComplete="off" className={input} defaultValue={traveler?.passport_no ?? ""} />
+      </label>
+      <label className={label} title={documentHint}>
         Dowód ważny do
         <input name="idCardUntil" type="date" className={input} defaultValue={traveler?.id_card_until ?? ""} />
       </label>
-      <label className={label} title="Tylko data, bez numeru karty. U osoby z kontem uzupełni się też w jej innych wyjazdach, gdzie pole jest puste.">
+      <label className={label} title={documentHint}>
+        Nr dowodu
+        <input name="idCardNo" maxLength={ID_NUMBER_MAX} autoComplete="off" className={input} defaultValue={traveler?.id_card_no ?? ""} />
+      </label>
+      <label className={label} title={documentHint}>
         EKUZ ważna do
         <input name="ekuzUntil" type="date" className={input} defaultValue={traveler?.ekuz_until ?? ""} />
+      </label>
+      <label className={label} title={documentHint}>
+        Nr karty EKUZ
+        <input name="ekuzNo" maxLength={ID_NUMBER_MAX} autoComplete="off" className={input} defaultValue={traveler?.ekuz_no ?? ""} />
       </label>
       <label className={`${label} col-span-2 sm:col-span-3`}>
         Uwagi
@@ -199,7 +217,7 @@ export function TravelerForm({ tripId, trip, guardians, places, traveler, onDone
           <option key={place.id} value={place.name} />
         ))}
       </datalist>
-      <p className="col-span-2 text-xs text-zinc-500 sm:col-span-6">Paszport i dowód: tylko data ważności, bez numeru — do ostrzeżeń w „Gotowości do wyjazdu”. Puste daty obecności oznaczają cały wyjazd. Start i koniec wybierz z listy miejsc albo wpisz nowe: pojawi się na stronie „Miejsca”.</p>
+      <p className="col-span-2 text-xs text-zinc-500 sm:col-span-6">Daty ważności dokumentów dają ostrzeżenia w „Gotowości do wyjazdu”. Numery widzi tylko organizator, edytor i sama osoba (nie inni uczestnicy ani link publiczny). Puste daty obecności oznaczają cały wyjazd. Start i koniec wybierz z listy miejsc albo wpisz nowe: pojawi się na stronie „Miejsca”.</p>
       <div className="col-span-2 flex gap-2 sm:col-span-5">
         <button disabled={pending} className="btn-primary btn-sm">
           {pending ? "Zapisuję…" : traveler ? "Zapisz" : "Dodaj"}
@@ -267,7 +285,7 @@ export function TravelerList({ tripId, trip, people, places, canEdit, today }: {
     family: people.some((person) => person.household),
     when: people.some((person) => travelerPresence(person.from_date, person.to_date) !== null),
     route: people.some((person) => person.start_place_id || person.end_place_id),
-    documents: people.some((person) => person.passport_until !== null || person.id_card_until !== null || person.ekuz_until !== null),
+    documents: people.some((person) => [person.passport_until, person.id_card_until, person.ekuz_until, person.passport_no, person.id_card_no, person.ekuz_no].some((value) => value != null)),
   };
   const columns = 1 + Object.values(show).filter(Boolean).length + (canEdit ? 1 : 0);
   return (
@@ -392,21 +410,24 @@ function NewTraveler({ tripId, trip, guardians, places }: { tripId: string; trip
   );
 }
 
-/** Ważność paszportu, dowodu i EKUZ przy osobie; dokument, który nie wystarczy, na czerwono (nieważny w trakcie) albo bursztynowo (paszport bez 6 miesięcy zapasu). */
+/** Ważność i numer paszportu, dowodu i EKUZ przy osobie; dokument, który nie wystarczy, na czerwono (nieważny w trakcie) albo bursztynowo (paszport bez 6 miesięcy zapasu). */
 function TravelerDocuments({ person, back, today }: { person: Traveler; back: string; today: string }) {
-  const docs = [
-    ["passport", person.passport_until],
-    ["id_card", person.id_card_until],
-    ["ekuz", person.ekuz_until],
-  ].filter((pair): pair is [IdDocument, string] => pair[1] !== null);
+  const docs = (
+    [
+      ["passport", person.passport_until, person.passport_no],
+      ["id_card", person.id_card_until, person.id_card_no],
+      ["ekuz", person.ekuz_until, person.ekuz_no],
+    ] as const
+  ).filter(([, until, number]) => until !== null || number != null);
   if (docs.length === 0) return <span className="text-zinc-500">—</span>;
   return (
     <p className="flex flex-col text-xs text-zinc-600 dark:text-zinc-400">
-      {docs.map(([document, until]) => {
-        const found = idDocumentProblem(document, until, back, today);
+      {docs.map(([document, until, number]) => {
+        const found = until === null ? null : idDocumentProblem(document, until, back, today);
+        const no = number ? ` nr ${number}` : "";
         return (
           <span key={document} className={found === null ? undefined : found.problem === "short_margin" ? "text-amber-700 dark:text-amber-400" : "text-red-700 dark:text-red-400"}>
-            {found === null ? `${ID_DOCUMENT[document]} ${ID_DOCUMENT_VALID[document]} do ${dayMonthYear(until)}` : `⚠ ${found.text}`}
+            {found !== null ? `⚠ ${found.text}${no ? ` (${no.trim()})` : ""}` : until === null ? `${ID_DOCUMENT[document]}${no}` : `${ID_DOCUMENT[document]}${no} ${ID_DOCUMENT_VALID[document]} do ${dayMonthYear(until)}`}
           </span>
         );
       })}

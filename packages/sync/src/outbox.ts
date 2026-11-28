@@ -289,6 +289,17 @@ export function setTravelerDocuments(db: LocalDb, tripId: string, travelerId: st
   });
 }
 
+export type TravelerIdNumbers = { passportNo: string | null; idCardNo: string | null; ekuzNo: string | null };
+
+/**
+ * Numery paszportu, dowodu i EKUZ z telefonu — offline. Wiersz `traveler_id_numbers` ma id uczestnika
+ * i idzie na serwer w całości (upsert); RLS przyjmie go od organizatora i edytora dla każdego,
+ * a od uczestnika połączonego z kontem — dla siebie i swoich dzieci. Wyjazd w wierszu i tak ustawia baza.
+ */
+export function setTravelerIdNumbers(db: LocalDb, tripId: string, travelerId: string, numbers: TravelerIdNumbers): void {
+  enqueue(db, 'traveler_id_numbers', { id: travelerId, trip_id: tripId, passport_no: numbers.passportNo, id_card_no: numbers.idCardNo, ekuz_no: numbers.ekuzNo });
+}
+
 export function pendingCount(db: LocalDb): number {
   return db.all<{ n: number }>('select count(*) as n from outbox')[0]?.n ?? 0;
 }

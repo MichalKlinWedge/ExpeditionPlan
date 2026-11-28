@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, inject, it } from 'vitest';
 
-import { saveExpense, setCarrying, setPacked, setTravelerDocuments, setVote } from '../outbox.ts';
+import { saveExpense, setCarrying, setPacked, setTravelerDocuments, setTravelerIdNumbers, setVote } from '../outbox.ts';
 import { cachedTrip, refreshTrip, setTaskDone } from '../trip-cache.ts';
 import { uuidv7 } from '../uuid.ts';
 import { createDevice, createTestUser, loadFixture, seedTrip } from './helpers/harness.ts';
@@ -194,5 +194,31 @@ describe('portfel i pakowanie z telefonu', () => {
     setTravelerDocuments(owner.db, tripId, other!.id, { passportUntil: '2031-01-01', idCardUntil: null, ekuzUntil: '2029-01-01' });
     expect((await refreshTrip(owner.db, owner.remote, tripId)).pending).toBe(0);
     expect((await owner.client.from('travelers').select('ekuz_until').eq('id', other!.id).single()).data?.ekuz_until).toBe('2029-01-01');
+  });
+
+  it('numery dokumentów: widz wpisuje swoje offline, cudzych nie zapisze ani nie zobaczy, organizator widzi wszystkie', async () => {
+    const owner = await device('numbers-owner');
+    const viewer = await device('numbers-viewer');
+    const { tripId, rows } = await seedTrip(owner.client, loadFixture('dinara'));
+    const [mine, other] = rows.travelers!;
+    await owner.client.from('travelers').update({ user_id: viewer.user.id }).eq('id', mine!.id);
+    await owner.client.from('traveler_id_numbers').insert({ id: other!.id, trip_id: tripId, passport_no: 'EB0000001' });
+    const invite = await owner.client.rpc('create_invite', { p_trip: tripId, p_role: 'viewer' });
+    await viewer.client.rpc('accept_invite', { p_token: invite.data });
+
+    expect((await refreshTrip(viewer.db, viewer.remote, tripId)).live.idNumbers).toEqual([]);
+    viewer.setOffline(true);
+    setTravelerIdNumbers(viewer.db, tripId, mine!.id, { passportNo: 'EA1234567', idCardNo: null, ekuzNo: '80616' });
+    expect(cachedTrip(viewer.db, tripId)!.live.idNumbers).toEqual([expect.objectContaining({ id: mine!.id, passport_no: 'EA1234567' })]);
+    viewer.setOffline(false);
+    expect((await refreshTrip(viewer.db, viewer.remote, tripId)).pending).toBe(0);
+
+    setTravelerIdNumbers(viewer.db, tripId, other!.id, { passportNo: 'XX9999999', idCardNo: null, ekuzNo: null });
+    const after = await refreshTrip(viewer.db, viewer.remote, tripId);
+    expect(after.rejected.map((each) => each.id)).toEqual([other!.id]);
+    expect(after.live.idNumbers.map((row) => row.id)).toEqual([mine!.id]);
+
+    const ownerView = await refreshTrip(owner.db, owner.remote, tripId);
+    expect(Object.fromEntries(ownerView.live.idNumbers.map((row) => [row.id, row.passport_no]))).toEqual({ [mine!.id]: 'EA1234567', [other!.id]: 'EB0000001' });
   });
 });

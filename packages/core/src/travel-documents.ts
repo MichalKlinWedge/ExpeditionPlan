@@ -1,8 +1,9 @@
 import type { TripDocument } from './schemas/trip-document.ts';
 
 /**
- * Formalności przed wyjazdem. Przy osobie zapisuje się tylko data ważności paszportu, dowodu i EKUZ
- * (bez numerów); ostrzeżenia trafiają do „Gotowości do wyjazdu”. Paszport powinien być ważny jeszcze co
+ * Formalności przed wyjazdem. Przy osobie zapisuje się data ważności paszportu, dowodu i EKUZ
+ * (ostrzeżenia trafiają do „Gotowości do wyjazdu”), a numery tych dokumentów osobno: wiersze
+ * `traveler_id_numbers` spoza dokumentu planu, które widzi tylko organizator, edytor i sama osoba. Paszport powinien być ważny jeszcze co
  * najmniej 6 miesięcy po powrocie (wymóg wielu krajów spoza UE), dowód i EKUZ — do powrotu. Zadania
  * formalności (EKUZ, ubezpieczenie, międzynarodowe prawo jazdy, Odyseusz) to zwykłe zadania wyjazdu
  * z linkiem do usługi na gov.pl — aplikacja nie pobiera tych stron.
@@ -17,6 +18,24 @@ export type IdDocument = 'passport' | 'id_card' | 'ekuz';
 export const ID_DOCUMENT: Record<IdDocument, string> = { passport: 'paszport', id_card: 'dowód', ekuz: 'EKUZ' };
 /** „ważny” / „ważna” — EKUZ to karta. */
 export const ID_DOCUMENT_VALID: Record<IdDocument, string> = { passport: 'ważny', id_card: 'ważny', ekuz: 'ważna' };
+
+/** Kolumny numerów dokumentów w `traveler_id_numbers`. */
+export const ID_NUMBER_FIELD: Record<IdDocument, 'passport_no' | 'id_card_no' | 'ekuz_no'> = { passport: 'passport_no', id_card: 'id_card_no', ekuz: 'ekuz_no' };
+/** Najdłuższy numer, jaki przyjmuje baza. */
+export const ID_NUMBER_MAX = 40;
+
+/**
+ * Numer dokumentu do zapisu: bez spacji na brzegach, pojedyncze spacje w środku, wielkie litery
+ * (seria paszportu „ea 123” = „EA 123”). Pusty → `null`; za długi albo z innymi znakami niż litery,
+ * cyfry, spacja, myślnik, kropka i ukośnik → `{ error }`.
+ */
+export function normalizeIdNumber(value: string | null | undefined): string | null | { error: string } {
+  const clean = (value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+  if (clean === '') return null;
+  if (clean.length > ID_NUMBER_MAX) return { error: `Numer dokumentu ma najwyżej ${ID_NUMBER_MAX} znaków.` };
+  if (!/^[\p{L}\p{N} ./-]+$/u.test(clean)) return { error: 'Numer dokumentu: tylko litery, cyfry, spacja, myślnik, kropka i ukośnik.' };
+  return clean;
+}
 
 export type DocumentProblem = 'expired' | 'before_return' | 'short_margin';
 

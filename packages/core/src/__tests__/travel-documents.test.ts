@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { TripDocument } from '../schemas/trip-document.ts';
-import { addMonths, documentWarnings, FORMALITIES, formalityTasks } from '../travel-documents.ts';
+import { addMonths, documentWarnings, FORMALITIES, formalityTasks, normalizeIdNumber } from '../travel-documents.ts';
 import { tripReadiness } from '../trip-readiness.ts';
 
 const fixture = (slug: string) => TripDocument.parse(JSON.parse(readFileSync(fileURLToPath(new URL(`../../../../fixtures/plans/${slug}/plan.json`, import.meta.url)), 'utf8')));
@@ -70,5 +70,18 @@ describe('formalności: ważność dokumentów', () => {
     expect(tasks[0]!.body).toContain('https://www.gov.pl/web/gov/uzyskaj-europejska-karte-ubezpieczenia-zdrowotnego-ekuz');
     const withTasks = TripDocument.parse({ ...base, tasks: [...base.tasks, ...tasks] });
     expect(formalityTasks(withTasks, ['ekuz', 'driving_permit'], () => 'x').map((task) => task.title)).toEqual(['Międzynarodowe prawo jazdy']);
+  });
+});
+
+describe('normalizeIdNumber', () => {
+  it('porządkuje spacje i litery, pusty to brak', () => {
+    expect(normalizeIdNumber('  ea  1234567 ')).toBe('EA 1234567');
+    expect(normalizeIdNumber('')).toBeNull();
+    expect(normalizeIdNumber(null)).toBeNull();
+    expect(normalizeIdNumber('80616-0000/12.3')).toBe('80616-0000/12.3');
+  });
+  it('odrzuca za długi i dziwne znaki', () => {
+    expect(normalizeIdNumber('A'.repeat(41))).toHaveProperty('error');
+    expect(normalizeIdNumber('AB<script>')).toHaveProperty('error');
   });
 });

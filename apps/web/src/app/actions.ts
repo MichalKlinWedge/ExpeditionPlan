@@ -1,6 +1,6 @@
 "use server";
 
-import { ageOn, carRouteFromItem, Currency, DRAFT_PREFIX, formatMinutes, IsoDate, parseCoordinates, PLANNING, plannerMemory, type PlannerPlaceMemory, pluralForm, POSTPONED, TimeZone, travelerDates, TripBrief, TripDocument } from "@expeditionplan/core";
+import { ageOn, carRouteFromItem, Currency, DRAFT_PREFIX, formatMinutes, IsoDate, normalizeIdNumber, parseCoordinates, PLANNING, plannerMemory, type PlannerPlaceMemory, pluralForm, POSTPONED, TimeZone, travelerDates, TripBrief, TripDocument } from "@expeditionplan/core";
 import type { Json } from "@expeditionplan/db";
 import { geoapifyLookup, googleLinkVias, groundPlaces, locateLegEnds, planTrip, routeLegs, withCoordinates } from "@expeditionplan/planner";
 import { COLLECTIONS, dbErrorMessage, importTrip, lockedRefs, type PullPayload, refIndex, rowForUpdate, saveElements, saveMergeEdit, stateFromPayload, uuidv7 } from "@expeditionplan/sync";
@@ -121,6 +121,9 @@ const NewTraveler = z.object({
   passportUntil: IsoDate.or(z.literal("")).optional(),
   idCardUntil: IsoDate.or(z.literal("")).optional(),
   ekuzUntil: IsoDate.or(z.literal("")).optional(),
+  passportNo: z.string().optional(),
+  idCardNo: z.string().optional(),
+  ekuzNo: z.string().optional(),
   startPlace: z.string().trim().max(200, "Nazwa miejsca jest za długa.").optional(),
   endPlace: z.string().trim().max(200, "Nazwa miejsca jest za długa.").optional(),
 });
@@ -164,6 +167,31 @@ async function presenceFields(supabase: Awaited<ReturnType<typeof requireUser>>[
   };
 }
 
+/** Numery dokumentów z formularza, uporządkowane (`normalizeIdNumber`). */
+function idNumberFields(data: z.infer<typeof NewTraveler>) {
+  const row: { passport_no: string | null; id_card_no: string | null; ekuz_no: string | null } = { passport_no: null, id_card_no: null, ekuz_no: null };
+  for (const [key, column] of [["passportNo", "passport_no"], ["idCardNo", "id_card_no"], ["ekuzNo", "ekuz_no"]] as const) {
+    const value = normalizeIdNumber(data[key]);
+    if (value !== null && typeof value !== "string") return { error: value.error };
+    row[column] = value;
+  }
+  return { row };
+}
+
+/**
+ * Numery dokumentów osoby — osobny wiersz `traveler_id_numbers` (id = uczestnik), widoczny tylko dla
+ * organizatora, edytora i samej osoby. Bez numerów i bez dawnego wiersza nic się nie zapisuje.
+ */
+async function saveIdNumbers(supabase: Awaited<ReturnType<typeof requireUser>>["supabase"], tripId: string, travelerId: string, row: { passport_no: string | null; id_card_no: string | null; ekuz_no: string | null }) {
+  if (Object.values(row).every((value) => value === null)) {
+    const { data, error } = await supabase.from("traveler_id_numbers").select("id").eq("id", travelerId).maybeSingle();
+    if (error) return dbErrorMessage(error);
+    if (data === null) return null;
+  }
+  const { error } = await supabase.from("traveler_id_numbers").upsert({ id: travelerId, trip_id: tripId, ...row });
+  return error ? dbErrorMessage(error) : null;
+}
+
 export async function addTraveler(tripId: string, _prev: FormState, form: FormData): Promise<FormState> {
   const parsed = NewTraveler.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message };
@@ -172,9 +200,12 @@ export async function addTraveler(tripId: string, _prev: FormState, form: FormDa
   if (presence.error !== undefined) return { error: presence.error };
   const transport = await transportFields(supabase, tripId, parsed.data);
   if (transport.error !== undefined) return { error: transport.error };
+  const numbers = idNumberFields(parsed.data);
+  if (numbers.error !== undefined) return { error: numbers.error };
   const { count } = await supabase.from("travelers").select("id", { count: "exact", head: true }).eq("trip_id", tripId);
+  const travelerId = uuidv7();
   const { error } = await supabase.from("travelers").insert({
-    id: uuidv7(),
+    id: travelerId,
     trip_id: tripId,
     name: parsed.data.name,
     nickname: parsed.data.nickname || null,
@@ -188,11 +219,13 @@ export async function addTraveler(tripId: string, _prev: FormState, form: FormDa
     sort_key: String(count ?? 0).padStart(5, "0"),
   });
   if (error) return { error: dbErrorMessage(error) };
+  const failed = await saveIdNumbers(supabase, tripId, travelerId, numbers.row);
+  if (failed !== null) return { error: `Dodano uczestnika, ale bez numerów dokumentów: ${failed}` };
   refresh();
   return { ok: `Dodano: ${parsed.data.name}` };
 }
 
-/** Zmiana danych uczestnika (imię, rok urodzenia, rodzina, opiekun, kierowca, wahanie, daty, uwagi, start i koniec). O prawie decyduje RLS. */
+/** Zmiana danych uczestnika (imię, rok urodzenia, rodzina, opiekun, kierowca, wahanie, daty, uwagi, start i koniec, dokumenty). O prawie decyduje RLS. */
 export async function updateTraveler(tripId: string, travelerId: string, _prev: FormState, form: FormData): Promise<FormState> {
   const parsed = NewTraveler.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message };
@@ -202,6 +235,8 @@ export async function updateTraveler(tripId: string, travelerId: string, _prev: 
   if (presence.error !== undefined) return { error: presence.error };
   const transport = await transportFields(supabase, tripId, parsed.data);
   if (transport.error !== undefined) return { error: transport.error };
+  const numbers = idNumberFields(parsed.data);
+  if (numbers.error !== undefined) return { error: numbers.error };
   const { data, error } = await supabase
     .from("travelers")
     .update({
@@ -220,6 +255,8 @@ export async function updateTraveler(tripId: string, travelerId: string, _prev: 
   if (error) return { error: dbErrorMessage(error) };
   // RLS odrzuca UPDATE bez błędu (0 wierszy) — widz nie edytuje.
   if (data.length === 0) return { error: "Brak uprawnień do tej zmiany." };
+  const failed = await saveIdNumbers(supabase, tripId, travelerId, numbers.row);
+  if (failed !== null) return { error: `Zapisano dane osoby, ale nie numery dokumentów: ${failed}` };
   refresh();
   return { ok: `Zapisano: ${parsed.data.name}` };
 }

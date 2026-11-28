@@ -1117,6 +1117,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"traveler_id_numbers": {
+                  Row: {
+                    "created_at": string,"deleted_at": string | null,"ekuz_no": string | null,"id": string,"id_card_no": string | null,"passport_no": string | null,"row_version": number,"trip_id": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"deleted_at"?: string | null,"ekuz_no"?: string | null,"id": string,"id_card_no"?: string | null,"passport_no"?: string | null,"row_version"?: number,"trip_id": string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"deleted_at"?: string | null,"ekuz_no"?: string | null,"id"?: string,"id_card_no"?: string | null,"passport_no"?: string | null,"row_version"?: number,"trip_id"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "traveler_id_numbers_id_fkey"
+      columns: ["id"]
+isOneToOne: true
+      referencedRelation: "travelers"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "traveler_id_numbers_trip_id_fkey"
+      columns: ["trip_id"]
+isOneToOne: false
+      referencedRelation: "my_trips"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "traveler_id_numbers_trip_id_fkey"
+      columns: ["trip_id"]
+isOneToOne: false
+      referencedRelation: "trips"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"travelers": {
                   Row: {
                     "birth_year": number | null,"created_at": string,"deleted_at": string | null,"diet": string | null,"ekuz_until": string | null,"end_place_id": string | null,"from_date": string | null,"guardian_id": string | null,"height_cm": number | null,"household": string | null,"id": string,"id_card_until": string | null,"is_driver": boolean | null,"name": string,"nickname": string | null,"notes": string | null,"passport_until": string | null,"ref": string | null,"row_version": number,"sort_key": string | null,"start_place_id": string | null,"tentative": boolean | null,"to_date": string | null,"trip_id": string,"updated_at": string,"updated_by": string | null,"user_id": string | null
@@ -1620,6 +1652,9 @@ isOneToOne: false
                            },
 "show_is_public":
 { Args: { "p_trip": string }; Returns: boolean
+                           },
+"spread_id_numbers":
+{ Args: { "p_traveler": string }; Returns: undefined
                            },
 "storage_trip":
 { Args: { "p_name": string }; Returns: string

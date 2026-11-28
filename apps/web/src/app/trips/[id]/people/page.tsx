@@ -43,7 +43,7 @@ async function People({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const wantsEdit = await editMode();
   const { supabase } = await requireUser(`/trips/${id}/people`);
-  const [trip, members, travelers, share, places, vehicles, taskTitles] = await Promise.all([
+  const [trip, members, travelers, share, places, vehicles, taskTitles, idNumbers] = await Promise.all([
     supabase.from("my_trips").select("title, role, start_date, end_date, primary_tz").eq("id", id).maybeSingle(),
     supabase.from("trip_members").select("user_id, role, can_add_expenses, profiles(display_name)").eq("trip_id", id).order("created_at"),
     supabase.from("travelers").select("id, name, nickname, birth_year, household, guardian_id, is_driver, tentative, from_date, to_date, notes, start_place_id, end_place_id, passport_until, id_card_until, ekuz_until").eq("trip_id", id).is("deleted_at", null).order("sort_key"),
@@ -51,6 +51,8 @@ async function People({ params }: { params: Promise<{ id: string }> }) {
     supabase.from("places").select("id, ref, name").eq("trip_id", id).is("deleted_at", null).order("name"),
     supabase.from("vehicles").select("id, label, driver_traveler_id, seats, passenger_ids, notes").eq("trip_id", id).is("deleted_at", null).order("sort_key"),
     supabase.from("tasks").select("title").eq("trip_id", id).is("deleted_at", null),
+    // Numery dokumentów: RLS daje organizatorowi i edytorowi wszystkie, a uczestnikowi tylko jego i jego dzieci.
+    supabase.from("traveler_id_numbers").select("id, passport_no, id_card_no, ekuz_no").eq("trip_id", id).is("deleted_at", null),
   ]);
   if (trip.data === null) notFound();
   const role = trip.data.role!;
@@ -70,6 +72,11 @@ async function People({ params }: { params: Promise<{ id: string }> }) {
   // Uczestnicy bez przypisanego konta — do wyboru przy dodaniu znanej osoby.
   const linked = new Set(((stats?.data ?? []) as unknown as MemberStat[]).flatMap((member) => member.travelers));
   const unlinked = (travelers.data ?? []).filter((each) => !linked.has(each.id)).map((each) => ({ id: each.id, name: each.name }));
+  const numbersOf = new Map((idNumbers.data ?? []).map((row) => [row.id, row]));
+  const people = travelers.data?.map((person) => {
+    const numbers = numbersOf.get(person.id);
+    return { ...person, passport_no: numbers?.passport_no ?? null, id_card_no: numbers?.id_card_no ?? null, ekuz_no: numbers?.ekuz_no ?? null };
+  });
   const now = new Date().getTime();
   const today = instantToZoned(now, trip.data.primary_tz!).date;
 
@@ -79,20 +86,20 @@ async function People({ params }: { params: Promise<{ id: string }> }) {
 
       <section className={section}>
         <h2 className={heading}>Uczestnicy</h2>
-        {travelers.error || places.error ? (
+        {travelers.error || places.error || idNumbers.error ? (
           // Bez formularza dodawania: pusta lista wyglądałaby jak utrata danych i zachęcała do wpisywania osób od nowa.
           <p role="alert" className="text-sm msg-error">
-            Nie udało się wczytać uczestników. To błąd odczytu, nie usunięcie danych: nie dodawaj ich od nowa, odśwież stronę za chwilę. ({(travelers.error ?? places.error)!.message})
+            Nie udało się wczytać uczestników. To błąd odczytu, nie usunięcie danych: nie dodawaj ich od nowa, odśwież stronę za chwilę. ({(travelers.error ?? places.error ?? idNumbers.error)!.message})
           </p>
         ) : (
-          <TravelerList tripId={id} trip={{ start: trip.data.start_date!, end: trip.data.end_date! }} people={travelers.data} places={places.data.map((place) => ({ id: place.id, name: place.name, ref: place.ref ?? `id-${place.id}` }))} canEdit={editing} today={today} />
+          <TravelerList tripId={id} trip={{ start: trip.data.start_date!, end: trip.data.end_date! }} people={people!} places={places.data.map((place) => ({ id: place.id, name: place.name, ref: place.ref ?? `id-${place.id}` }))} canEdit={editing} today={today} />
         )}
       </section>
 
       {canEdit && (
         <section className={section}>
           <h2 className={heading}>Formalności</h2>
-          <p className="text-xs text-zinc-500">Zaznaczone trafią do zadań wyjazdu z terminem przed wyjazdem i linkiem do usługi na gov.pl. Ważność paszportu i dowodu wpisuje się przy osobie.</p>
+          <p className="text-xs text-zinc-500">Zaznaczone trafią do zadań wyjazdu z terminem przed wyjazdem i linkiem do usługi na gov.pl. Ważność i numery dokumentów wpisuje się przy osobie.</p>
           <Formalities tripId={id} present={FORMALITIES.filter((formality) => (taskTitles.data ?? []).some((task) => task.title === formality.title)).map((formality) => formality.key)} drivers={(travelers.data ?? []).some((person) => person.is_driver === true)} />
         </section>
       )}
