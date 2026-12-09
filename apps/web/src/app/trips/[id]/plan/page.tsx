@@ -14,6 +14,8 @@ import { editMode } from "@/lib/edit-mode";
 import { PlacePinner } from "@/components/place-pinner";
 import { PlanActionButton } from "@/components/plan-action-button";
 import { CoverageInfo, PlanPageGrid, PlanView } from "@/components/plan-view";
+import type { PlanPhoto } from "@/components/item-photo-dialog";
+import { journalCards } from "@/lib/journal";
 import { Loading, Shell } from "@/components/shell";
 import { PageHeader } from "@/components/page-header";
 import { aiAccessError } from "@/lib/ai";
@@ -68,12 +70,12 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
     const placeRef = item.leg?.toPlaceRef ?? item.placeRef;
     return guideFor(guides, ids[item.ref], placeRef === undefined ? undefined : ids[placeRef]) === null ? [] : [item.ref];
   });
-  // Zdjęcia z dziennika przy punktach (`itemRef` → liczba) — „📷” w wierszu planu.
+  // Zdjęcia z dziennika przy punktach (`itemRef` → zdjęcia po czasie, podpisane adresy) — miniatury i „📷” w wierszu planu.
   const refById = new Map(Object.entries(ids).map(([ref, rowId]) => [rowId, ref]));
-  const photos: Record<string, number> = {};
-  for (const row of (data as { tables: { journal_entries?: { item_id: string | null; photo_path: string | null; deleted_at: string | null }[] } }).tables.journal_entries ?? []) {
-    const ref = row.item_id == null || row.photo_path == null || row.deleted_at != null ? undefined : refById.get(row.item_id);
-    if (ref !== undefined) photos[ref] = (photos[ref] ?? 0) + 1;
+  const photos: Record<string, PlanPhoto[]> = {};
+  for (const card of await journalCards(supabase, data as PullPayload, userId, (row) => row.item_id !== null && refById.has(row.item_id))) {
+    const ref = card.itemId === null || card.photoPath === null ? undefined : refById.get(card.itemId);
+    if (ref !== undefined) (photos[ref] ??= []).push({ id: card.id, url: card.url, body: card.body, author: card.author });
   }
   // Oceny „warto / nie warto” i notatki miejsc planu (`placeRef` → podsumowanie), tylko miejsca z jakimś wpisem.
   const memoryRows: PlaceMemoryRow[] = memories.data ?? [];

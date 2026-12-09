@@ -21,7 +21,7 @@ import { IconAction } from "@/components/icon-action";
 import { VERDICT_ICON } from "@/components/place-memory";
 import { MemoDialog, MemoLines, type MemoSubject, type WebMemos } from "@/components/plan-memos";
 import { EndPointLine } from "@/components/end-weather";
-import { ItemPhotoDialog, type PhotoSubject } from "@/components/item-photo-dialog";
+import { ItemPhotoDialog, PhotoStrip, PhotoViewer, type PhotoSubject, type PlanPhoto } from "@/components/item-photo-dialog";
 import { readChosenVariants, saveChosenVariants, shareChosenVariants } from "@/lib/plan-variants";
 import { EMPTY_POOL_QUERY, guideCount, POOL_FILTER, POOL_GROUP, POOL_GUIDE, poolCount, type PoolFilter, type PoolGroupBy, poolGroups, type PoolGuide, type PoolQuery } from "@/lib/pool";
 import { useExtraFilter } from "@/lib/extra-filter";
@@ -85,8 +85,8 @@ type Props = {
   memos?: WebMemos;
   /** Organizator i edytor (bez trybu edycji): odhaczanie punktów w trwającym i minionym dniu (`schedule_events` `done`). */
   canCheck?: boolean;
-  /** Członkowie: zdjęcia przy punktach (`itemRef` → liczba zdjęć w dzienniku) i „📷” w wierszu do dodania nowych. */
-  photos?: Record<string, number>;
+  /** Członkowie: zdjęcia z dziennika przy punktach (`itemRef` → zdjęcia) — miniatury w wierszu i „📷” do dodania nowych. */
+  photos?: Record<string, PlanPhoto[]>;
 };
 
 /**
@@ -115,6 +115,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
   const [openBooking, setOpenBooking] = useState<string | null>(null);
   const [memoSubject, setMemoSubject] = useState<MemoSubject | null>(null);
   const [photoRef, setPhotoRef] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{ ref: string; index: number } | null>(null);
   const openDetails = openBooking === null ? null : bookingDetails(doc, openBooking, localToday());
   const hydrated = useHydrated();
   // Wybrany wariant zostaje na czas tej karty przeglądarki: powrót z karty punktu i zapis odświeżają widok od nowa.
@@ -540,7 +541,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
               extrasAi={canEdit && extrasAi && !guidedOnly}
               placeMemories={placeMemories}
               memos={memos === undefined || guidedOnly ? undefined : { list: memos.list, open: setMemoSubject }}
-              photos={photos === undefined || guidedOnly ? undefined : { counts: photos, open: setPhotoRef }}
+              photos={photos === undefined || guidedOnly ? undefined : { list: photos, open: setPhotoRef, view: (ref, index) => setViewer({ ref, index }) }}
             />
           )}
           {Object.keys(weather).length > 0 && <p className="text-xs text-zinc-500">{WEATHER_ATTRIBUTION}</p>}
@@ -606,7 +607,16 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
         <BookingDialog tripId={tripId} details={openDetails} documents={bookingDocuments.filter((each) => ids[openDetails.booking.ref] !== undefined && each.bookingId === ids[openDetails.booking.ref])} onClose={() => setOpenBooking(null)} />
       )}
       {memoSubject !== null && memos !== undefined && <MemoDialog memos={memos} subject={memoSubject} onClose={() => setMemoSubject(null)} />}
-      {photoRef !== null && photos !== undefined && <ItemPhotoDialog subject={photoSubject(doc, ids, tripId, itemBase, photoRef, photos[photoRef] ?? 0)} onClose={() => setPhotoRef(null)} />}
+      {photoRef !== null && photos !== undefined && <ItemPhotoDialog subject={photoSubject(doc, ids, tripId, itemBase, photoRef, photos[photoRef]?.length ?? 0)} onClose={() => setPhotoRef(null)} />}
+      {viewer !== null && photos?.[viewer.ref] !== undefined && (
+        <PhotoViewer
+          title={doc.items.find((each) => each.ref === viewer.ref)?.title ?? "Punkt"}
+          photos={photos[viewer.ref]!}
+          start={viewer.index}
+          {...(itemBase !== undefined ? { cardHref: `${itemBase}${encodeURIComponent(viewer.ref)}` } : {})}
+          onClose={() => setViewer(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1035,7 +1045,7 @@ type DayProps = {
   /** Pole do odhaczenia przy punktach (trwający albo miniony dzień, organizator i edytor). */
   onCheck?: (item: DaySchedule["items"][number]) => void;
   /** Zdjęcia przy punktach: liczba w dzienniku i okno dodawania. */
-  photos?: { counts: Record<string, number>; open: (itemRef: string) => void };
+  photos?: { list: Record<string, PlanPhoto[]>; open: (itemRef: string) => void; view: (itemRef: string, index: number) => void };
 };
 
 /**
@@ -1288,9 +1298,9 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                       <button
                         type="button"
                         onClick={() => photos.open(source.ref)}
-                        title={photos.counts[source.ref] ? `Zdjęcia przy punkcie: ${photos.counts[source.ref]} — dodaj kolejne` : "Dodaj zdjęcia do punktu (wpis w „Dzienniku”)"}
+                        title={photos.list[source.ref]?.length ? `Zdjęcia przy punkcie: ${photos.list[source.ref]!.length} — dodaj kolejne` : "Dodaj zdjęcia do punktu (wpis w „Dzienniku”)"}
                         className="btn-mini ml-1.5 align-middle">
-                        📷{photos.counts[source.ref] ? ` ${photos.counts[source.ref]}` : " +"}
+                        📷{photos.list[source.ref]?.length ? ` ${photos.list[source.ref]!.length}` : " +"}
                       </button>
                     )}
                     {/* Rodzaj punktu mówi ikona przed tytułem; nazwa rodzaju tylko gdy ikony nie ma. */}
@@ -1386,6 +1396,11 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                 {leg && <p className="ml-31 text-xs text-zinc-500">{leg}</p>}
                 <EndPointLine doc={doc} item={item} weather={endWeather?.[item.ref]} />
                 {routeStopsLabel(item) && <p className="ml-31 text-xs font-medium text-zinc-600 dark:text-zinc-400">{routeStopsLabel(item)}</p>}
+                {photos && source && photos.list[source.ref] !== undefined && (
+                  <div className="ml-31">
+                    <PhotoStrip photos={photos.list[source.ref]!} onOpen={(index) => photos.view(source.ref, index)} />
+                  </div>
+                )}
                 {memos && source && (
                   <div className="ml-31">
                     <MemoLines
