@@ -1,6 +1,6 @@
 "use client";
 
-import { activeVariants as resolveVariants, addItem, addItemAtPin, addPoolItem, bookingDetails, extraPins, itemExtras, dayChip, dayItems, dayLabel, dayLodging, dayMap, dayGaps, type DaySchedule, daySunMarks, type DayWeather, documentProblem as problem, dropItem, fetchWeather, fieldLog, type FieldLog, flightLine, flightOf, formatMinutes, hasFieldLog, hasScenarios, instantToZoned, isTransit, ITEM_KIND, itemIcon, type KindChoice, kindChoices, kindPatch, planLegLine, linkTicket, localToday, LODGING_STOP, mapCoverage, missingOnMap, movePlace, moveToDay, moveWithinDay, type PlanEdit as Edit, type PlanItem as Item, proposeCuts, removeItemClosingGap, routeStopsLabel, routeStopTarget, routeStopTime, type Scenario, scheduleDay, setRouteStop, SLACK_LABEL, ticketBookings, ticketChoices, transitLines, type TripDocument, unlinkTicket, updateItem, type VaultDocument, WEATHER_ATTRIBUTION, weatherAlerts, weatherIcon, weatherLine, weatherPoints, weatherVariantHint, PLACE_VERDICT, type PlaceMemorySummary, plural, verdictLabel, itemMemos, lodgingMemoTarget, memosFor, type PlanMemo } from "@expeditionplan/core";
+import { activeVariants as resolveVariants, addItem, addItemAtPin, addPoolItem, bookingDetails, extraPins, itemExtras, dayChip, dayItems, dayLabel, dayLodging, dayMap, dayGaps, type DaySchedule, daySunMarks, type DayWeather, documentProblem as problem, dropItem, endPoints, type EndPointWeather, fetchEndPointWeather, fetchWeather, fieldLog, type FieldLog, flightLine, flightOf, formatMinutes, hasFieldLog, hasScenarios, instantToZoned, isTransit, ITEM_KIND, itemIcon, type KindChoice, kindChoices, kindPatch, planLegLine, linkTicket, localToday, LODGING_STOP, mapCoverage, missingOnMap, movePlace, moveToDay, moveWithinDay, type PlanEdit as Edit, type PlanItem as Item, proposeCuts, removeItemClosingGap, routeStopsLabel, routeStopTarget, routeStopTime, type Scenario, scheduleDay, setRouteStop, SLACK_LABEL, ticketBookings, ticketChoices, transitLines, type TripDocument, unlinkTicket, updateItem, type VaultDocument, WEATHER_ATTRIBUTION, weatherAlerts, weatherIcon, weatherLine, weatherPoints, weatherVariantHint, PLACE_VERDICT, type PlaceMemorySummary, plural, verdictLabel, itemMemos, lodgingMemoTarget, memosFor, type PlanMemo } from "@expeditionplan/core";
 import { savePlanEdit, saveRulesEdit, type TripState, uuidv7 } from "@expeditionplan/sync";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -20,6 +20,7 @@ import { itemRouteLinks, RouteSiteLink } from "@/components/route-site-link";
 import { IconAction } from "@/components/icon-action";
 import { VERDICT_ICON } from "@/components/place-memory";
 import { MemoDialog, MemoLines, type MemoSubject, type WebMemos } from "@/components/plan-memos";
+import { EndPointLine } from "@/components/end-weather";
 import { readChosenVariants, saveChosenVariants, shareChosenVariants } from "@/lib/plan-variants";
 import { EMPTY_POOL_QUERY, guideCount, POOL_FILTER, POOL_GROUP, POOL_GUIDE, poolCount, type PoolFilter, type PoolGroupBy, poolGroups, type PoolGuide, type PoolQuery } from "@/lib/pool";
 import { useExtraFilter } from "@/lib/extra-filter";
@@ -145,6 +146,25 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
     // `weatherKey` streszcza miejsca i dni — bez nowego zapytania przy każdej edycji punktu.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weatherKey]);
+  // Prognoza w celach przejazdów (`endPoints`): godzina dotarcia i dzień w celu, po `ref` punktu.
+  const [endWeather, setEndWeather] = useState<Record<string, EndPointWeather>>({});
+  const endKey = endPoints(doc)
+    .map((point) => `${point.itemRef}@${point.date}@${point.lat.toFixed(2)},${point.lng.toFixed(2)}`)
+    .join("|");
+  useEffect(() => {
+    let cancelled = false;
+    void fetchEndPointWeather(endPoints(doc), localToday()).then(
+      (points) => {
+        if (!cancelled) setEndWeather(points);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+    // `endKey` streszcza cele i dni, jak `weatherKey`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endKey]);
   // Widok: jeden dzień albo pula (`POOL`); mapa pokazuje to samo.
   const [mapDayRef, setMapDay] = useState<string | undefined>(() =>
     initialDay !== undefined && (initialDay === POOL || doc.days.some((day) => day.ref === initialDay)) ? initialDay : (doc.days[0]?.ref ?? (pool.length > 0 ? POOL : undefined)),
@@ -453,6 +473,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
               selected={selected}
               onSelect={(ref) => select(ref, "list")}
               weather={weather[mapDay.ref]}
+              endWeather={endWeather}
               // Pinezki do strony Miejsca tylko dla członków — publiczny link jej nie ma.
               tripId={guidedOnly ? undefined : tripId}
               itemBase={itemBase}
@@ -919,6 +940,8 @@ function PoolToolbar({ doc, pool, guided, query, onChange }: { doc: TripDocument
 type DayProps = {
   /** Prognoza dnia (Open-Meteo); brak — dzień poza horyzontem albo bez współrzędnych. */
   weather?: DayWeather;
+  /** Prognoza w celach przejazdów, po `ref` punktu. */
+  endWeather?: Record<string, EndPointWeather>;
   doc: TripDocument;
   dayRef: string;
   options: Parameters<typeof scheduleDay>[2];
@@ -993,7 +1016,7 @@ function BookingButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos }: DayProps) {
+function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, endWeather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos }: DayProps) {
   const day = doc.days.find((each) => each.ref === dayRef)!;
   const [editing, setEditing] = useState<string | null>(null);
   const hydrated = useHydrated();
@@ -1265,6 +1288,7 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                   </p>
                 )}
                 {leg && <p className="ml-31 text-xs text-zinc-500">{leg}</p>}
+                <EndPointLine doc={doc} item={item} weather={endWeather?.[item.ref]} />
                 {routeStopsLabel(item) && <p className="ml-31 text-xs font-medium text-zinc-600 dark:text-zinc-400">{routeStopsLabel(item)}</p>}
                 {memos && source && (
                   <div className="ml-31">
