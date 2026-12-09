@@ -7,7 +7,8 @@ import { PrintButton } from "@/components/print-button";
 
 /**
  * Kartka wydruku z wyborem „tylko wybrane warianty” / „wszystkie warianty”. Serwer rysuje oba: niewybrane warianty
- * dnia są w blokach `group-data-[variants=chosen]:hidden`, więc przełącznik tylko je chowa, bez ponownego ładowania.
+ * dnia są w ramkach `group-data-[variants=chosen]:hidden`, a ramka wybranego wariantu i znaczniki różnic mają klasy
+ * `group-data-[variants=all]:…`, więc przełącznik tylko zmienia atrybut, bez ponownego ładowania.
  */
 export function PrintVariants({ back, alternatives, className, children }: { back: ReactNode; alternatives: number; className: string; children: ReactNode }) {
   const [all, setAll] = useState(false);

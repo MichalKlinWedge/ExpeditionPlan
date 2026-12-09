@@ -39,7 +39,10 @@ function dayRows(doc: Doc, dayRef: string, options: Options): { rows: Row[]; sch
   }
 }
 
-/** Niewybrane warianty dnia: ich własne punkty (godziny liczone z tym wariantem) i punkty wybranego wariantu, które zastępują. */
+/**
+ * Niewybrane warianty, które zmieniają ten dzień: cały plan dnia z tym wariantem (godziny liczone dla niego), punkty,
+ * których wybrany plan nie ma (`added`), i punkty wybranego planu, których w tym wariancie nie ma (`replaces`).
+ */
 function otherVariants(doc: Doc, dayRef: string, options: Options, chosenRows: Row[]) {
   const active = activeVariants(doc, options.activeVariants);
   const chosen = new Set(chosenRows.map((row) => row.ref));
@@ -49,18 +52,21 @@ function otherVariants(doc: Doc, dayRef: string, options: Options, chosenRows: R
       doc.variants
         .filter((variant) => variant.groupRef === group.ref && !active.has(variant.ref))
         .flatMap((variant) => {
-          const own = new Set(doc.items.filter((item) => item.dayRef === dayRef && item.variantRefs.includes(variant.ref)).map((item) => item.ref));
           const { rows } = dayRows(doc, dayRef, { ...options, activeVariants: { ...options.activeVariants, [group.ref]: variant.ref } });
           const shown = new Set(rows.map((row) => row.ref));
-          const replaces = chosenRows.filter((row) => !shown.has(row.ref)).map((row) => row.title);
-          const added = rows.filter((row) => own.has(row.ref) && !chosen.has(row.ref));
-          if (added.length === 0 && replaces.length === 0) return [];
+          const replaces = chosenRows.filter((row) => !shown.has(row.ref)).map((row) => row.ref);
+          const added = new Set(rows.filter((row) => !chosen.has(row.ref)).map((row) => row.ref));
+          if (added.size === 0 && replaces.length === 0) return [];
           const current = doc.variants.find((each) => each.groupRef === group.ref && active.has(each.ref));
-          return [{ key: variant.ref, title: group.title, label: variant.label, current: current?.label, rows: added, replaces }];
+          return [{ key: variant.ref, groupRef: group.ref, title: group.title, label: variant.label, current: current?.label, rows, added, replaces }];
         }),
     );
 }
 
+
+/** Ramka jednego wariantu dnia w trybie „wszystkie warianty” (w trybie „wybrane” wybrany plan stoi bez ramki). */
+const variantBox = "group-data-[variants=all]:break-inside-avoid group-data-[variants=all]:mt-1 group-data-[variants=all]:rounded group-data-[variants=all]:border-2 group-data-[variants=all]:border-zinc-700";
+const variantHead = "border-b-2 border-zinc-700 bg-zinc-100 px-2 py-0.5 text-sm font-bold print:bg-transparent";
 
 const at = (time: Booking["start"]) => (time ? `${shortDate(time.date)}${time.time ? ` ${time.precision === "approx" ? "ok. " : ""}${time.time}` : ""}` : "");
 
@@ -97,12 +103,18 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
   const active = activeVariants(doc, options.activeVariants);
   const days = doc.days.map((day) => {
     const { rows, schedule } = dayRows(doc, day.ref, options);
-    return { day, rows, schedule, chosen: dayVariantLabels(doc, day.ref, active), others: otherVariants(doc, day.ref, options, rows) };
+    const others = otherVariants(doc, day.ref, options, rows);
+    // Grupy, które ten dzień zmieniają (także całego wyjazdu): nagłówek ramki wybranego planu w trybie „wszystkie”.
+    const groups = [...new Map(others.map((other) => [other.groupRef, other.current === undefined ? other.title : `${other.title}: ${other.current}`])).values()];
+    return { day, rows, schedule, chosen: dayVariantLabels(doc, day.ref, active), groups, others, changed: new Set(others.flatMap((other) => other.replaces)) };
   });
   const alternatives = days.reduce((sum, each) => sum + each.others.length, 0);
 
-  /** Wiersz punktu; `withGuide: false` w niewybranych wariantach — skrót przewodnika jest tylko w wybranym planie. */
-  const itemRow = (row: Row, withGuide = true) => {
+  /**
+   * Wiersz punktu; `withGuide: false` w niewybranych wariantach — skrót przewodnika jest tylko w wybranym planie.
+   * `marked` = punkt, którym warianty dnia się różnią: w trybie „wszystkie” gruby pasek z lewej i ◆ przed nazwą.
+   */
+  const itemRow = (row: Row, { withGuide = true, marked = false }: { withGuide?: boolean; marked?: boolean } = {}) => {
     const item = items.get(row.ref);
     const place = item?.placeRef === undefined ? undefined : places.get(item.placeRef)?.name;
     const leg = item === undefined ? null : [transitLines(item), planLegLine(doc, item)].filter(Boolean).join(" · ") || null;
@@ -113,9 +125,10 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
     if (guide !== null && guideKey !== undefined) printed.add(guideKey);
     return (
       <tr key={row.ref} className="break-inside-avoid border-b border-zinc-100 align-top">
-        <td className="w-24 py-0.5 pr-2 font-mono whitespace-nowrap">{row.routeStop ? routeStopTime(row.durationMin) : row.startLocal ? `${row.startLocal}–${row.endLocal}` : ""}</td>
+        <td className={`w-24 py-0.5 pr-2 font-mono whitespace-nowrap ${marked ? "group-data-[variants=all]:border-l-4 group-data-[variants=all]:border-zinc-900 group-data-[variants=all]:pl-1.5" : ""}`}>{row.routeStop ? routeStopTime(row.durationMin) : row.startLocal ? `${row.startLocal}–${row.endLocal}` : ""}</td>
         <td className="w-6 py-0.5">{item ? itemIcon(doc, item) : ""}</td>
         <td className={`py-0.5 ${row.routeStop ? "pl-4" : ""}`}>
+          {marked && <span className="hidden pr-1 group-data-[variants=all]:inline">◆</span>}
           <strong className="font-semibold">{row.title}</strong>
           {item && itemRouteLinks(doc, item).map(({ url, label }) => <RouteSiteLink key={url} url={url} label={label} className="ml-1.5" />)}
           {extra && <span className="text-zinc-600"> · {extra}</span>}
@@ -153,6 +166,12 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
           {tripDates(doc.trip.startDate, doc.trip.endDate)} · {doc.days.length} dni · {doc.travelers.length} os.
         </p>
       </header>
+
+      {alternatives > 0 && (
+        <p className="hidden text-xs text-zinc-600 group-data-[variants=all]:block">
+          Dni z wariantami mają osobną ramkę na każdy wariant: wariant A to wybrany plan, kolejne to cały ten sam dzień w innym wariancie (godziny policzone dla niego). ◆ i gruby pasek z lewej = punkt, którym warianty się różnią.
+        </p>
+      )}
 
       {stats !== null && (
         <section className="break-inside-avoid">
@@ -210,7 +229,7 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
         </section>
       )}
 
-      {days.map(({ day, rows, schedule, chosen, others }, index) => {
+      {days.map(({ day, rows, schedule, chosen, groups, others, changed }, index) => {
         const base = day.baseRef === undefined ? undefined : places.get(day.baseRef)?.name;
         const sun = schedule?.facts.sun;
         return (
@@ -225,23 +244,28 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
               {base && sun?.sunrise != null ? " · " : ""}
               {sun?.sunrise != null && sun.sunset != null ? `wschód ${instantToZoned(sun.sunrise, day.tz).time} · zachód ${instantToZoned(sun.sunset, day.tz).time}` : ""}
             </p>
-            {chosen.length > 0 && <p className="text-xs text-zinc-600">Wariant: {chosen.join(" · ")}</p>}
+            {chosen.length > 0 && <p className={`text-xs text-zinc-600 ${others.length > 0 ? "group-data-[variants=all]:hidden" : ""}`}>Wariant: {chosen.join(" · ")}</p>}
             {day.summary && <p className="text-zinc-700">{day.summary}</p>}
-            <table className="w-full border-collapse">
-              <tbody>{rows.map((row) => itemRow(row))}</tbody>
-            </table>
-            {others.map((other) => (
-              <div key={other.key} className="mt-1 break-inside-avoid border-l-4 border-dashed border-zinc-300 pl-2 group-data-[variants=chosen]:hidden">
-                <p className="text-xs font-semibold text-zinc-600">
-                  Inny wariant — {other.title}: {other.label}
+            <div className={others.length > 0 ? variantBox : ""}>
+              {others.length > 0 && (
+                <p className={`hidden group-data-[variants=all]:block ${variantHead}`}>
+                  Wariant A: {groups.join(" · ")} <span className="font-normal">(wybrany)</span>
+                </p>
+              )}
+              <table className="w-full border-collapse">
+                <tbody>{rows.map((row) => itemRow(row, { marked: changed.has(row.ref) }))}</tbody>
+              </table>
+            </div>
+            {others.map((other, at) => (
+              <div key={other.key} className={`${variantBox} group-data-[variants=chosen]:hidden`}>
+                <p className={variantHead}>
+                  Wariant {String.fromCharCode(66 + at)}: {other.title}: {other.label}
                   {other.current ? <span className="font-normal"> (zamiast „{other.current}”)</span> : null}
                 </p>
-                {other.replaces.length > 0 && <p className="text-xs text-zinc-500">Bez: {other.replaces.join(", ")}</p>}
-                {other.rows.length > 0 && (
-                  <table className="w-full border-collapse">
-                    <tbody>{other.rows.map((row) => itemRow(row, false))}</tbody>
-                  </table>
-                )}
+                {other.replaces.length > 0 && <p className="px-2 pt-1 text-xs text-zinc-600">Bez: {other.replaces.map((ref) => items.get(ref)?.title ?? ref).join(", ")}</p>}
+                <table className="w-full border-collapse">
+                  <tbody>{other.rows.map((row) => itemRow(row, { withGuide: false, marked: other.added.has(row.ref) }))}</tbody>
+                </table>
               </div>
             ))}
           </section>
