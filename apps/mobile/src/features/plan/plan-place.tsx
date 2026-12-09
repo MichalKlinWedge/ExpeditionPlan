@@ -1,11 +1,14 @@
 import { dayLabel, itemBookingRef, itemInPlan, type PlanItem as Item, type Scenario, variantsForItem } from '@expeditionplan/core';
 import type { CachedTrip } from '@expeditionplan/sync';
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
+import { EndPointLine } from '@/features/plan/end-weather';
+import { savedEndPointWeather } from '@/features/trip/trip-weather';
 import { useTheme } from '@/hooks/use-theme';
 
 /** Wybór z planu: scenariusz i warianty — szczegóły punktu liczą godziny i sąsiadów tak samo. */
@@ -17,8 +20,10 @@ export type PlanChoice = { scenario?: Scenario; variants?: Record<string, string
  * poprzedniego i następnego punktu w kolejności planu, także przez dni (`core/item-plan.ts`) — duże
  * przyciski na dole karty (strzałka i nazwa punktu). W prawym górnym rogu, na wysokości
  * godziny, „🎫 Rezerwacja” punktu (własna, bilet odcinka albo nocleg tej nocy — `itemBookingRef`), jak w planie dnia.
+ * Pod godziną przejazdu — pogoda w celu z prognozy zapisanej przez plan dnia (z `tripId`).
  */
-export function PlanPlace({ trip, item, plan, onJump, onBooking }: { trip: CachedTrip; item: Item; plan?: PlanChoice; onJump: (ref: string) => void; onBooking?: (bookingRef: string) => void }) {
+export function PlanPlace({ trip, tripId, item, plan, onJump, onBooking }: { trip: CachedTrip; tripId?: string; item: Item; plan?: PlanChoice; onJump: (ref: string) => void; onBooking?: (bookingRef: string) => void }) {
+  const ends = useMemo(() => (tripId === undefined ? undefined : savedEndPointWeather(tripId)), [tripId]);
   const { doc, inputs } = trip.state;
   const bookingRef = itemBookingRef(doc, item);
   const booking = bookingRef === undefined || onBooking === undefined ? undefined : doc.bookings.find((each) => each.ref === bookingRef);
@@ -50,6 +55,7 @@ export function PlanPlace({ trip, item, plan, onJump, onBooking }: { trip: Cache
         </View>
         {booking !== undefined && <Button small label="🎫 Rezerwacja" onPress={() => onBooking!(booking.ref)} />}
       </View>
+      {scheduled !== undefined && !scheduled.routeStop && <EndPointLine doc={doc} item={scheduled} weather={ends?.[item.ref]} />}
       {scheduled?.statedLocal !== undefined && scheduled.driftMin > 15 && (
         <ThemedText type="small" themeColor="textSecondary">
           plan mówi {scheduled.statedLocal}, wychodzi +{scheduled.driftMin} min

@@ -234,7 +234,7 @@ function Details({ trip, item, onBack, backLabel, onOpen, autoPlay, tripId, onli
         <ThemedText type="subtitle">
           {itemIcon(doc, item)} {item.title}
         </ThemedText>
-        <PlanPlace trip={trip} item={item} plan={plan} onJump={onJump} onBooking={setBooking} />
+        <PlanPlace trip={trip} tripId={tripId} item={item} plan={plan} onJump={onJump} onBooking={setBooking} />
         {/* Dopiski z terenu na górze: w drzwiach liczy się PIN, nie opis. */}
         {memos !== undefined && tripId !== undefined && (
           <View style={styles.memos}>

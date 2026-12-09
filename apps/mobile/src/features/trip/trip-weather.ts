@@ -55,6 +55,11 @@ export function useTripWeather(tripId: string, doc: TripDocument | null): Saved<
   return useSavedForecast(`weather-${tripId}.json`, key, points.length === 0, () => fetchWeather(points, localToday()));
 }
 
+/** Zapisana prognoza w celach przejazdów (bez pobierania — pobiera plan dnia), po `itemRef`. */
+export function savedEndPointWeather(tripId: string): Record<string, EndPointWeather> | undefined {
+  return saved<EndPointWeather>(new File(Paths.document, `weather-ends-${tripId}.json`))?.days;
+}
+
 /** Prognoza w celach przejazdów, po `itemRef`: dzień i godziny tego dnia (offline — ostatnia pobrana). */
 export function useEndPointWeather(tripId: string, doc: TripDocument | null): Saved<EndPointWeather> | null {
   const points = useMemo(() => (doc === null ? [] : endPoints(doc)), [doc]);
