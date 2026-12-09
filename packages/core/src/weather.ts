@@ -1,3 +1,5 @@
+import { legEnds } from './item-route.ts';
+import { distanceM } from './polyline.ts';
 import type { TripDocument } from './schemas/trip-document.ts';
 
 /**
@@ -113,4 +115,102 @@ export function weatherVariantHint(doc: Doc, dayRef: string, weather: DayWeather
   if (group === undefined) return null;
   const alternative = doc.variants.filter((variant) => variant.groupRef === group.ref)[1];
   return alternative === undefined ? null : { group: group.title, variant: alternative.label, variantRef: alternative.ref, groupRef: group.ref };
+}
+
+/**
+ * Prognoza w punktach końcowych przejazdów: cel przejazdu (`legEnds`) dalej niż `END_POINT_KM` od
+ * miejsca prognozy dnia, a przy wędrówce zawsze (wysokość i pora dojścia zmieniają pogodę).
+ * Powrót do bazy dnia nie dostaje osobnej prognozy — tę samą pokazuje dzień.
+ */
+export type EndPoint = { itemRef: string; dayRef: string; date: string; lat: number; lng: number; placeRef?: string };
+export type HourWeather = { at: number; temp: number; precipMm: number; precipProb: number | null; windKmh: number; code: number };
+export type EndPointWeather = { day: DayWeather; hours: HourWeather[] };
+export const END_POINT_KM = 10;
+
+export function endPoints(doc: Doc): EndPoint[] {
+  const dayPoint = new Map(weatherPoints(doc).map((point) => [point.dayRef, point]));
+  const dates = new Map(doc.days.map((day) => [day.ref, day.date]));
+  const points: EndPoint[] = [];
+  for (const item of doc.items) {
+    if (item.kind !== 'transport' || item.dayRef === undefined || !dates.has(item.dayRef)) continue;
+    const to = legEnds(doc, item).to;
+    if (to === undefined) continue;
+    const here = dayPoint.get(item.dayRef);
+    const far = here === undefined || distanceM([here.lng, here.lat], [to.lng, to.lat]) >= END_POINT_KM * 1000;
+    if (!far && item.leg?.mode !== 'hike') continue;
+    points.push({ itemRef: item.ref, dayRef: item.dayRef, date: dates.get(item.dayRef)!, lat: to.lat, lng: to.lng, placeRef: item.leg?.toPlaceRef ?? item.placeRef });
+  }
+  return points;
+}
+
+type Hourly = { time: number[]; temperature_2m: number[]; precipitation: number[]; precipitation_probability: (number | null)[]; wind_speed_10m: number[]; weather_code: number[] };
+type Series = { utc_offset_seconds: number; daily: Omit<Daily, 'time'> & { time: number[] }; hourly: Hourly };
+
+/**
+ * Prognoza dnia i godzina po godzinie (tylko godziny tego dnia) w punktach końcowych — jedno
+ * zapytanie, czas jako unix, bo cel bywa w innej strefie niż dzień planu.
+ */
+export async function fetchEndPointWeather(points: readonly EndPoint[], today: string, fetchImpl: typeof fetch = fetch): Promise<Record<string, EndPointWeather>> {
+  const last = addDays(today, FORECAST_DAYS - 1);
+  const wanted = points.filter((point) => point.date >= today && point.date <= last);
+  if (wanted.length === 0) return {};
+  const key = (point: EndPoint) => `${point.lat.toFixed(2)},${point.lng.toFixed(2)}`;
+  const locations = [...new Set(wanted.map(key))];
+  const sorted = wanted.map((point) => point.date).sort();
+  const url =
+    `${OPEN_METEO}?latitude=${locations.map((each) => each.split(',')[0]).join(',')}&longitude=${locations.map((each) => each.split(',')[1]).join(',')}` +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code' +
+    '&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code' +
+    `&timezone=auto&timeformat=unixtime&start_date=${sorted[0]}&end_date=${sorted.at(-1)}`;
+  const response = await fetchImpl(url);
+  if (!response.ok) throw new Error(`Pogoda: HTTP ${response.status}`);
+  const body = (await response.json()) as Series | Series[];
+  const series = Array.isArray(body) ? body : [body];
+  const localDate = (unix: number, offset: number) => new Date((unix + offset) * 1000).toISOString().slice(0, 10);
+  const result: Record<string, EndPointWeather> = {};
+  for (const point of wanted) {
+    const each = series[locations.indexOf(key(point))];
+    if (each?.daily === undefined) continue;
+    const offset = each.utc_offset_seconds ?? 0;
+    const { daily, hourly } = each;
+    const at = daily.time.findIndex((time) => localDate(time, offset) === point.date);
+    if (at < 0 || daily.temperature_2m_max[at] == null) continue;
+    const hours: HourWeather[] = [];
+    (hourly?.time ?? []).forEach((time, index) => {
+      if (localDate(time, offset) !== point.date || hourly.temperature_2m[index] == null) return;
+      hours.push({
+        at: time * 1000,
+        temp: Math.round(hourly.temperature_2m[index]!),
+        precipMm: Math.round((hourly.precipitation[index] ?? 0) * 10) / 10,
+        precipProb: hourly.precipitation_probability[index] ?? null,
+        windKmh: Math.round(hourly.wind_speed_10m[index] ?? 0),
+        code: hourly.weather_code[index] ?? 0,
+      });
+    });
+    result[point.itemRef] = {
+      day: {
+        date: point.date,
+        tMin: Math.round(daily.temperature_2m_min[at]!),
+        tMax: Math.round(daily.temperature_2m_max[at]!),
+        precipMm: Math.round((daily.precipitation_sum[at] ?? 0) * 10) / 10,
+        precipProb: daily.precipitation_probability_max[at] ?? null,
+        windKmh: Math.round(daily.wind_speed_10m_max[at] ?? 0),
+        code: daily.weather_code[at] ?? 0,
+      },
+      hours,
+    };
+  }
+  return result;
+}
+
+/** Godzina prognozy, w której wypada chwila `instant` (ms); poza dniem prognozy — brak. */
+export function hourAt(weather: EndPointWeather, instant: number): HourWeather | undefined {
+  return weather.hours.find((hour) => instant >= hour.at && instant < hour.at + 3_600_000);
+}
+
+/** „☁️ 14°C · deszcz 0,4 mm (70%) · wiatr 35 km/h” — jedna godzina. */
+export function hourLine(hour: HourWeather): string {
+  const rain = hour.precipMm >= 0.2 || (hour.precipProb ?? 0) >= 30 ? ` · deszcz ${hour.precipProb !== null ? `${hour.precipProb}%` : `${hour.precipMm.toLocaleString('pl-PL')} mm`}${hour.precipMm >= 0.2 && hour.precipProb !== null ? `, ${hour.precipMm.toLocaleString('pl-PL')} mm` : ''}` : '';
+  const wind = hour.windKmh >= 30 ? ` · wiatr ${hour.windKmh} km/h` : '';
+  return `${weatherIcon(hour.code)} ${hour.temp}°C${rain}${wind}`;
 }

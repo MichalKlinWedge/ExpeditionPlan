@@ -1,4 +1,4 @@
-import { activeVariants as resolveVariants, addItem, addPoolItem, capitalized, extraAsItem, extraPins, itemExtras, NOTABLE_EXTRAS, dayLabel, dayLodging, dayGaps, type DaySchedule, daySunMarks, type DayWeather, formatMinutes, documentProblem, type EatOutEdit, flightLine, flightOf, hasScenarios, instantToZoned, ITEM_KIND, itemBookingRef, itemIcon, ItemInUseError, itemKindLabel, planLegLine, LODGING_STOP, lodgingContacts, mapCoverage, type MapPin, missingOnMap, moveToDay, moveWithinDay, type PlanEdit, type PlanItem, plural, proposeCuts, removeItemClosingGap, routeStopsLabel, setItemPlace, setLegRoute, routeStopTime, type Scenario, scheduleDay, type ScheduleWarning, transitLines, updateItem, votesFromRows, weatherLine, weatherVariantHint } from '@expeditionplan/core';
+import { activeVariants as resolveVariants, addItem, addPoolItem, capitalized, extraAsItem, extraPins, itemExtras, NOTABLE_EXTRAS, dayLabel, dayLodging, dayGaps, type DaySchedule, daySunMarks, type DayWeather, type EndPointWeather, formatMinutes, documentProblem, type EatOutEdit, flightLine, flightOf, hasScenarios, instantToZoned, ITEM_KIND, itemBookingRef, itemIcon, ItemInUseError, itemKindLabel, planLegLine, LODGING_STOP, lodgingContacts, mapCoverage, type MapPin, missingOnMap, moveToDay, moveWithinDay, type PlanEdit, type PlanItem, plural, proposeCuts, removeItemClosingGap, routeStopsLabel, setItemPlace, setLegRoute, routeStopTime, type Scenario, scheduleDay, type ScheduleWarning, transitLines, updateItem, votesFromRows, weatherLine, weatherVariantHint } from '@expeditionplan/core';
 import {
   type CachedTrip,
   cachedTrip,
@@ -37,6 +37,7 @@ import { TripStatsCard } from '@/features/plan/trip-stats-card';
 import { BookingSheet } from '@/features/plan/booking-sheet';
 import { ContactList } from '@/features/plan/item-facts';
 import { PlacePin } from '@/features/plan/place-pin';
+import { EndPointLine } from '@/features/plan/end-weather';
 import { guidedPlaces, ItemDetails, itemGuide, placeGuided, prefetchGuideImages } from '@/features/plan/item-details';
 import { DayPicker, ItemEditor, type ItemFields, type PlaceChange } from '@/features/plan/item-editor';
 import { PoolView } from '@/features/plan/pool-view';
@@ -50,7 +51,7 @@ import { MealsView } from '@/features/trip/meals-view';
 import { TasksView } from '@/features/trip/tasks-view';
 import { JournalView } from '@/features/trip/journal-view';
 import { scheduleTripReminders } from '@/features/trip/reminders';
-import { useTripWeather } from '@/features/trip/trip-weather';
+import { useEndPointWeather, useTripWeather } from '@/features/trip/trip-weather';
 import { WalletView } from '@/features/trip/wallet-view';
 import { useTheme } from '@/hooks/use-theme';
 import { useEditMode } from '@/lib/edit-mode';
@@ -184,6 +185,7 @@ export function Plan({ tripId, signedIn, canAct, canAddExpense, userId, onClose,
 
   const state = trip?.state ?? null;
   const weather = useTripWeather(tripId, state?.doc ?? null);
+  const endWeather = useEndPointWeather(tripId, state?.doc ?? null);
 
   const show = useCallback((next: CachedTrip) => {
     setTrip(next);
@@ -609,6 +611,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
                   actions={actions}
                   weather={weather?.days[day.ref]}
                   weatherAt={weather?.fetchedAt}
+                  endWeather={endWeather?.days}
                   onOpen={(item) => {
                     setDetailPlay(false);
                     setDetail(item);
@@ -741,6 +744,8 @@ type DayProps = {
   /** Prognoza dnia (Open-Meteo) i kiedy pobrana — offline ostatnia zapisana. */
   weather?: DayWeather;
   weatherAt?: string;
+  /** Prognoza w celach przejazdów (po `ref` punktu): godzina dotarcia i dzień. */
+  endWeather?: Record<string, EndPointWeather>;
   /** Szczegóły punktu (dotknięcie nazwy). */
   onOpen?: (item: PlanItem) => void;
   /** Przewinięcie do mapy dnia (dotknięcie numeru albo karty punktu); `y` w treści przewijanej strony. */
@@ -808,7 +813,7 @@ function StopNumber({ n, pin, chosen, onPress }: { n: number; pin: MapPin | unde
   );
 }
 
-function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck }: DayProps) {
+function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, endWeather, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck }: DayProps) {
   const theme = useTheme();
   const { doc, inputs } = state;
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null);
@@ -999,6 +1004,7 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
                   {leg}
                 </ThemedText>
               )}
+              <EndPointLine doc={doc} item={item} weather={endWeather?.[item.ref]} />
               {routeStopsLabel(item) && (
                 <ThemedText type="small" themeColor="textSecondary">
                   {routeStopsLabel(item)}
