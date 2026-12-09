@@ -69,11 +69,13 @@ type Props = {
   /** Planowana godzina punktu — gdy zdjęcie nie ma własnej. */
   plannedTime?: string;
   label?: string;
+  /** Formularz od razu otwarty, bez własnej ramki (okno zdjęć w planie dnia); `onClose` po zapisie i „Anuluj”. */
+  dialog?: { onClose: () => void };
 };
 
-export function JournalNew({ tripId, days, tz, itemId, plannedTime, label = "+ Nowy wpis" }: Props) {
+export function JournalNew({ tripId, days, tz, itemId, plannedTime, label = "+ Nowy wpis", dialog }: Props) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(dialog !== undefined);
   const [body, setBody] = useState("");
   const [dayId, setDayId] = useState(() => todayId(days));
   const [time, setTime] = useState("");
@@ -115,6 +117,7 @@ export function JournalNew({ tripId, days, tz, itemId, plannedTime, label = "+ N
   };
 
   const reset = () => {
+    if (dialog) dialog.onClose();
     setOpen(false);
     setBody("");
     setTime("");
@@ -174,7 +177,7 @@ export function JournalNew({ tripId, days, tz, itemId, plannedTime, label = "+ N
     );
 
   return (
-    <section className="card flex flex-col gap-3 p-4">
+    <section className={dialog ? "flex flex-col gap-3" : "card flex flex-col gap-3 p-4"}>
       <textarea value={body} onChange={(event) => setBody(event.target.value)} maxLength={4000} rows={4} placeholder="Co się wydarzyło?" autoFocus className="field w-full px-3 py-2" />
       <div className="flex flex-wrap items-center gap-3 text-sm">
         {days.length > 1 && itemId === undefined && (

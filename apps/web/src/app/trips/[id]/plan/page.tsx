@@ -68,6 +68,13 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
     const placeRef = item.leg?.toPlaceRef ?? item.placeRef;
     return guideFor(guides, ids[item.ref], placeRef === undefined ? undefined : ids[placeRef]) === null ? [] : [item.ref];
   });
+  // Zdjęcia z dziennika przy punktach (`itemRef` → liczba) — „📷” w wierszu planu.
+  const refById = new Map(Object.entries(ids).map(([ref, rowId]) => [rowId, ref]));
+  const photos: Record<string, number> = {};
+  for (const row of (data as { tables: { journal_entries?: { item_id: string | null; photo_path: string | null; deleted_at: string | null }[] } }).tables.journal_entries ?? []) {
+    const ref = row.item_id == null || row.photo_path == null || row.deleted_at != null ? undefined : refById.get(row.item_id);
+    if (ref !== undefined) photos[ref] = (photos[ref] ?? 0) + 1;
+  }
   // Oceny „warto / nie warto” i notatki miejsc planu (`placeRef` → podsumowanie), tylko miejsca z jakimś wpisem.
   const memoryRows: PlaceMemoryRow[] = memories.data ?? [];
   const placeMemories: Record<string, PlaceMemorySummary> = Object.fromEntries(
@@ -179,6 +186,7 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
         placeMemories={placeMemories}
         memos={{ tripId: id, list: memos, userId, canEditAll: canEdit }}
         canCheck={canEdit}
+        photos={photos}
       />
     </PlanPageGrid>
   );

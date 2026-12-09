@@ -21,6 +21,7 @@ import { IconAction } from "@/components/icon-action";
 import { VERDICT_ICON } from "@/components/place-memory";
 import { MemoDialog, MemoLines, type MemoSubject, type WebMemos } from "@/components/plan-memos";
 import { EndPointLine } from "@/components/end-weather";
+import { ItemPhotoDialog, type PhotoSubject } from "@/components/item-photo-dialog";
 import { readChosenVariants, saveChosenVariants, shareChosenVariants } from "@/lib/plan-variants";
 import { EMPTY_POOL_QUERY, guideCount, POOL_FILTER, POOL_GROUP, POOL_GUIDE, poolCount, type PoolFilter, type PoolGroupBy, poolGroups, type PoolGuide, type PoolQuery } from "@/lib/pool";
 import { useExtraFilter } from "@/lib/extra-filter";
@@ -84,6 +85,8 @@ type Props = {
   memos?: WebMemos;
   /** Organizator i edytor (bez trybu edycji): odhaczanie punktów w trwającym i minionym dniu (`schedule_events` `done`). */
   canCheck?: boolean;
+  /** Członkowie: zdjęcia przy punktach (`itemRef` → liczba zdjęć w dzienniku) i „📷” w wierszu do dodania nowych. */
+  photos?: Record<string, number>;
 };
 
 /**
@@ -101,7 +104,7 @@ export function PlanPageGrid({ header, actions, children }: { header: ReactNode;
   );
 }
 
-export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, guided, guidedOnly = false, initialDay, bookingDocuments, beside = false, extrasAi = false, placeMemories, memos, canCheck = false }: Props) {
+export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, guided, guidedOnly = false, initialDay, bookingDocuments, beside = false, extrasAi = false, placeMemories, memos, canCheck = false, photos }: Props) {
   useRefreshOnReturn();
   const { inputs } = state;
   const [doc, setDoc] = useState(state.doc);
@@ -111,6 +114,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
   // Okno rezerwacji otwarte z punktu planu (`ref` rezerwacji).
   const [openBooking, setOpenBooking] = useState<string | null>(null);
   const [memoSubject, setMemoSubject] = useState<MemoSubject | null>(null);
+  const [photoRef, setPhotoRef] = useState<string | null>(null);
   const openDetails = openBooking === null ? null : bookingDetails(doc, openBooking, localToday());
   const hydrated = useHydrated();
   // Wybrany wariant zostaje na czas tej karty przeglądarki: powrót z karty punktu i zapis odświeżają widok od nowa.
@@ -536,6 +540,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
               extrasAi={canEdit && extrasAi && !guidedOnly}
               placeMemories={placeMemories}
               memos={memos === undefined || guidedOnly ? undefined : { list: memos.list, open: setMemoSubject }}
+              photos={photos === undefined || guidedOnly ? undefined : { counts: photos, open: setPhotoRef }}
             />
           )}
           {Object.keys(weather).length > 0 && <p className="text-xs text-zinc-500">{WEATHER_ATTRIBUTION}</p>}
@@ -601,6 +606,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
         <BookingDialog tripId={tripId} details={openDetails} documents={bookingDocuments.filter((each) => ids[openDetails.booking.ref] !== undefined && each.bookingId === ids[openDetails.booking.ref])} onClose={() => setOpenBooking(null)} />
       )}
       {memoSubject !== null && memos !== undefined && <MemoDialog memos={memos} subject={memoSubject} onClose={() => setMemoSubject(null)} />}
+      {photoRef !== null && photos !== undefined && <ItemPhotoDialog subject={photoSubject(doc, ids, tripId, itemBase, photoRef, photos[photoRef] ?? 0)} onClose={() => setPhotoRef(null)} />}
     </div>
   );
 }
@@ -1028,12 +1034,30 @@ type DayProps = {
   memos?: { list: PlanMemo[]; open: (subject: MemoSubject) => void };
   /** Pole do odhaczenia przy punktach (trwający albo miniony dzień, organizator i edytor). */
   onCheck?: (item: DaySchedule["items"][number]) => void;
+  /** Zdjęcia przy punktach: liczba w dzienniku i okno dodawania. */
+  photos?: { counts: Record<string, number>; open: (itemRef: string) => void };
 };
 
 /**
  * Oceny miejsca przy punkcie planu: 👍 i 👎 z liczbą osób, 📝 przy samych notatkach; podpowiedź wymienia wpisy.
  * Moja ocena jest pogrubiona. Prowadzi do miejsca na stronie „Miejsca”, gdzie się ocenia.
  */
+/** Dane okna zdjęć punktu: id wierszy z bazy, dzień punktu, planowana godzina, link do karty. */
+function photoSubject(doc: TripDocument, ids: Record<string, string>, tripId: string, itemBase: string | undefined, ref: string, count: number): PhotoSubject {
+  const item = doc.items.find((each) => each.ref === ref);
+  const day = item?.dayRef === undefined ? undefined : doc.days.find((each) => each.ref === item.dayRef);
+  const dayId = day === undefined ? undefined : ids[day.ref];
+  return {
+    tripId,
+    itemId: ids[ref],
+    title: item?.title ?? "Punkt",
+    day: day === undefined || dayId === undefined ? undefined : { id: dayId, label: dayLabel(day.date), date: day.date, tz: day.tz },
+    ...(item?.time && "start" in item.time ? { plannedTime: item.time.start } : {}),
+    ...(itemBase !== undefined ? { cardHref: `${itemBase}${encodeURIComponent(ref)}` } : {}),
+    count,
+  };
+}
+
 function MemoryBadge({ memory, href }: { memory: PlaceMemorySummary; href: string }) {
   const tip = memory.entries
     .map((entry) => `${entry.mine ? "Ty" : entry.author}${entry.verdict ? `: ${VERDICT_ICON[entry.verdict]} ${PLACE_VERDICT[entry.verdict]}` : ""}${entry.note ? ` — ${entry.note}` : ""}`)
@@ -1069,7 +1093,7 @@ function BookingButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, endWeather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos, onCheck }: DayProps) {
+function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, endWeather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos, onCheck, photos }: DayProps) {
   const day = doc.days.find((each) => each.ref === dayRef)!;
   const [editing, setEditing] = useState<string | null>(null);
   const hydrated = useHydrated();
@@ -1260,6 +1284,15 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                       const memory = placeRef === undefined ? undefined : placeMemories?.[placeRef];
                       return memory === undefined || tripId === undefined ? null : <MemoryBadge memory={memory} href={`/trips/${tripId}/places?miejsce=${encodeURIComponent(placeRef!)}&wroc=${encodeURIComponent(`/trips/${tripId}/plan?day=${dayRef}`)}`} />;
                     })()}
+                    {photos && source && (
+                      <button
+                        type="button"
+                        onClick={() => photos.open(source.ref)}
+                        title={photos.counts[source.ref] ? `Zdjęcia przy punkcie: ${photos.counts[source.ref]} — dodaj kolejne` : "Dodaj zdjęcia do punktu (wpis w „Dzienniku”)"}
+                        className="btn-mini ml-1.5 align-middle">
+                        📷{photos.counts[source.ref] ? ` ${photos.counts[source.ref]}` : " +"}
+                      </button>
+                    )}
                     {/* Rodzaj punktu mówi ikona przed tytułem; nazwa rodzaju tylko gdy ikony nie ma. */}
                     <span className="text-zinc-500">
                       {source === undefined ? ` · ${ITEM_KIND[item.kind]}` : ""}
