@@ -32,6 +32,7 @@ import { TrackUpload } from "@/components/track-upload";
 import { TransitDetails, TransitEditor } from "@/components/transit-editor";
 import { Loading, Shell } from "@/components/shell";
 import { PageHeader } from "@/components/page-header";
+import { ItemPlaceMemory } from "@/components/item-place-memory";
 import { requireUser } from "@/lib/auth";
 import { WebLinks } from "@/components/web-links";
 
@@ -343,6 +344,9 @@ async function ItemCard({ params }: { params: Promise<{ id: string; ref: string 
         </GuideArticle>
       )
       )}
+
+      {/* Ocena miejsca punktu (przejazd: cel) — głos osoby, bez trybu edycji. */}
+      <ItemPlaceMemory supabase={supabase} userId={userId} tripId={id} doc={doc} ids={ids} placeRef={item.leg?.toPlaceRef ?? item.placeRef} itemRef={item.ref} itemTitle={item.title} />
 
       {/* Zdjęcia na końcu karty: wpisy dziennika przy punkcie, nowy wpis i połączenie z wpisami dodanymi wcześniej. */}
       {itemId !== undefined && day !== undefined && (
