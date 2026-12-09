@@ -9,8 +9,8 @@ export type FieldLog = {
   delays: { itemRef: string; title: string; minutes: number }[];
   /** „Pomiń” — punkty wypadłe z dnia (silnik ich już nie liczy, więc nie ma ich na osi). */
   skipped: { itemRef: string; title: string }[];
-  /** „✓ Zrobione” — chwila odhaczenia (UTC ms). */
-  done: { itemRef: string; title: string; at: number }[];
+  /** „✓ Zrobione” — chwila odhaczenia (UTC ms); `asPlanned` = odhaczone na liście, bez zmiany godzin (chwila nic nie mówi o punkcie). */
+  done: { itemRef: string; title: string; at: number; asPlanned?: true }[];
   /** „Z puli w pobliżu” — punkty z puli wstawione w terenie do tego dnia. */
   pulled: { itemRef: string; title: string }[];
   /** Wariant wybrany na telefonie (`choose_variant`) w grupie tego dnia. */
@@ -39,7 +39,7 @@ export function fieldLog(doc: Doc, dayRef: string, inputs: FieldInputs): FieldLo
   return {
     delays: [...minutes].filter(([, total]) => total !== 0).map(([itemRef, total]) => ({ itemRef, title: title(itemRef), minutes: total })),
     skipped: [...new Set(inputs.skipRefs ?? [])].filter((ref) => items.has(ref)).map((itemRef) => ({ itemRef, title: title(itemRef) })),
-    done: (inputs.done ?? []).filter((each) => items.has(each.itemRef)).map((each) => ({ itemRef: each.itemRef, title: title(each.itemRef), at: each.at })),
+    done: (inputs.done ?? []).filter((each) => items.has(each.itemRef)).map((each) => ({ itemRef: each.itemRef, title: title(each.itemRef), at: each.at, ...(each.asPlanned ? { asPlanned: true as const } : {}) })),
     pulled: pulledHere.filter((ref) => items.has(ref)).map((itemRef) => ({ itemRef, title: title(itemRef) })),
     variants: Object.entries(inputs.activeVariants ?? {}).flatMap(([groupRef, variantRef]) => {
       const group = doc.variantGroups.find((each) => each.ref === groupRef);

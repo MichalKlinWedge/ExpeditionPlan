@@ -1078,8 +1078,15 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                 onDrop={dnd && source ? (event) => dnd.drop(target(event), event) : undefined}
                 className={`relative flex flex-col border-l-2 border-zinc-200 pb-1.5 pl-4 dark:border-zinc-800 ${item.child ? "ml-6" : ""} ${selected === item.ref ? "rounded-r bg-signal/10" : ""} ${dnd?.dragging === item.ref ? "opacity-40" : ""}`}>
                 {dropHere && <span aria-hidden="true" className="absolute -top-0.5 right-0 left-2 h-1 rounded bg-sea" />}
-                <span aria-hidden="true" className={`absolute top-1.5 -left-[7px] size-3 rounded-full ring-2 ring-white dark:ring-zinc-900 ${DOT[item.kind] ?? "bg-zinc-400"}`} />
-                <div className="flex gap-3">
+                {/* Zrobiony punkt: kropka na osi z ✓, a wiersz przygaszony — jak na telefonie. */}
+                {item.done ? (
+                  <span aria-hidden="true" className="absolute top-0.5 -left-[9px] flex size-4 items-center justify-center rounded-full bg-emerald-600 text-[10px] leading-none font-bold text-white ring-2 ring-white dark:ring-zinc-900">
+                    ✓
+                  </span>
+                ) : (
+                  <span aria-hidden="true" className={`absolute top-1.5 -left-[7px] size-3 rounded-full ring-2 ring-white dark:ring-zinc-900 ${DOT[item.kind] ?? "bg-zinc-400"}`} />
+                )}
+                <div className={`flex gap-3 ${item.done ? "opacity-60" : ""}`}>
                   {dnd && source && (
                     <span className="-ml-3 w-3">
                       <DragHandle onStart={(event) => dnd.start(item.ref, event)} onEnd={dnd.end} />
@@ -1146,10 +1153,11 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                       ) : null;
                     })()}
                     {item.done && (
-                      <span title="Odhaczone w terenie na telefonie" className="ml-2 rounded bg-emerald-100 px-1 text-xs text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+                      <span title="Odhaczone w terenie na telefonie" className="ml-2 rounded bg-emerald-100 px-1 text-xs font-semibold text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
                         ✓ zrobione{(() => {
-                          const at = field.done.find((each) => each.itemRef === item.ref)?.at;
-                          return at === undefined ? "" : ` ${hm(at, day.tz)}`;
+                          const done = field.done.find((each) => each.itemRef === item.ref);
+                          // Zakończone „✓ Zrobione” — o tej godzinie; samo odhaczenie na liście — bez godziny.
+                          return done === undefined || done.asPlanned ? "" : ` ${hm(done.at, day.tz)}`;
                         })()}
                       </span>
                     )}
@@ -1391,7 +1399,8 @@ function FieldSummary({ field, tz }: { field: FieldLog; tz: string }) {
     ...field.variants.map((each) => `${each.group}: wybrano „${each.variant}”`),
     field.skipped.length > 0 ? `pominięte: ${field.skipped.map((each) => each.title).join(", ")}` : null,
     field.delays.length > 0 ? `zostali dłużej: ${field.delays.map((each) => `${each.title} (${each.minutes > 0 ? "+" : ""}${each.minutes} min)`).join(", ")}` : null,
-    field.done.length > 0 ? `zrobione: ${[...field.done].sort((a, b) => a.at - b.at).map((each) => `${each.title} (${hm(each.at, tz)})`).join(", ")}` : null,
+    // Odhaczone na liście bez zmiany godzin: chwila kliknięcia nic nie mówi o punkcie, więc bez godziny.
+    field.done.length > 0 ? `zrobione: ${[...field.done].sort((a, b) => a.at - b.at).map((each) => (each.asPlanned ? each.title : `${each.title} (${hm(each.at, tz)})`)).join(", ")}` : null,
     field.pulled.length > 0 ? `z puli: ${field.pulled.map((each) => each.title).join(", ")}` : null,
   ].filter((line) => line !== null);
   return (
