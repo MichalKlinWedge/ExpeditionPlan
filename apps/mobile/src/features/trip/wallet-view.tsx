@@ -26,7 +26,7 @@ import { readReceiptPhoto } from '@/lib/web-api';
 type Props = {
   trip: CachedTrip;
   tripId: string;
-  /** Prawo dodawania wydatków (`trip_members.can_add_expenses`, organizator zawsze). */
+  /** Prawo dodawania wydatków: organizator i edytor zawsze, widz z `trip_members.can_add_expenses` (RLS `can_add_expense`); niezależne od trybu edycji. */
   canAdd: boolean;
   /** Organizator i edytor poprawiają każdy wydatek; pozostali tylko własne (RLS `expenses_update`). */
   canEditAll: boolean;

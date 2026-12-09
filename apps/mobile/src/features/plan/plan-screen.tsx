@@ -106,7 +106,7 @@ type PlanProps = {
   signedIn: boolean;
   /** Edycja planu, „Zostajemy dłużej” i „Pomiń” — organizator i edytor (RLS). */
   canAct: boolean;
-  /** Dodawanie wydatków (`can_add_expenses`). */
+  /** Dodawanie wydatków dla widza (`can_add_expenses`); organizator i edytor dodają zawsze, jak w RLS `can_add_expense`. */
   canAddExpense: boolean;
   /** Zalogowany użytkownik — autor wpisów dziennika, przypisane zadania, głosy. */
   userId: string | null;
@@ -499,7 +499,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
           keyboardShouldPersistTaps="handled"
           refreshControl={signedIn ? <RefreshControl refreshing={pulling} onRefresh={pullRefresh} /> : undefined}>
           {mode === 'wallet' ? (
-            <WalletView trip={trip} tripId={tripId} canAdd={signedIn && canAddExpense} canEditAll={signedIn && canAct} userId={signedIn ? userId : null} onChanged={afterLocalWrite} />
+            <WalletView trip={trip} tripId={tripId} canAdd={signedIn && (canAct || canAddExpense)} canEditAll={signedIn && canAct} userId={signedIn ? userId : null} onChanged={afterLocalWrite} />
           ) : mode === 'info' ? (
             <>
               <InfoView
