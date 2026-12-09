@@ -7,14 +7,16 @@ import { StyleSheet, View } from 'react-native';
 import { Button } from '@/components/button';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import { EndPointLine } from '@/features/plan/end-weather';
 import { ItemDetails, itemGuide, prefetchGuideImages } from '@/features/plan/item-details';
 import { WeatherAlertList } from '@/features/home/weather-alerts';
-import { useTripWeather } from '@/features/trip/trip-weather';
+import { useEndPointWeather, useTripWeather } from '@/features/trip/trip-weather';
 import { localDb } from '@/lib/local-db';
 import { itemTarget, navigate } from '@/lib/navigate';
 
 /**
- * Tryb „w trasie” na Starcie: dla trwającego wyjazdu — teraz i następny punkt dnia, pogoda,
+ * Tryb „w trasie” na Starcie: dla trwającego wyjazdu — teraz i następny punkt dnia, pogoda (dnia i w celu
+ * bieżącego i następnego przejazdu),
  * „Nawiguj” do następnego miejsca i do noclegu, „Poczytaj” — przewodnik po miejscu (gdy ma opis).
  * Z bazy telefonu (działa offline), zegar co 30 s.
  * Godziny jak w planie: scenariusz optymistyczny, warianty i zdarzenia dnia z bazy.
@@ -41,6 +43,7 @@ export function OnTrip({ tripId }: { tripId: string }) {
     }, [tripId]),
   );
   const weather = useTripWeather(tripId, trip?.state.doc ?? null);
+  const endWeather = useEndPointWeather(tripId, trip?.state.doc ?? null);
   if (trip === null) return null;
 
   const { doc, inputs } = trip.state;
@@ -86,6 +89,7 @@ export function OnTrip({ tripId }: { tripId: string }) {
           {view.current.title} · do {view.current.endLocal}
         </ThemedText>
       )}
+      {view?.current && <EndPointLine doc={doc} item={view.current} weather={endWeather?.days[view.current.ref]} style={styles.text} />}
       {view?.next && (
         <ThemedText type="small" style={styles.text}>
           <ThemedText type="smallBold" style={styles.text}>
@@ -94,6 +98,7 @@ export function OnTrip({ tripId }: { tripId: string }) {
           {view.next.startLocal} {view.next.title} · za {formatMinutes(view.untilNextMin!)}
         </ThemedText>
       )}
+      {view?.next && <EndPointLine doc={doc} item={view.next} weather={endWeather?.days[view.next.ref]} style={styles.text} />}
       {view !== null && view.current === null && view.next === null && (
         <ThemedText type="small" style={styles.text}>
           Na dziś wszystko z planu za wami.
