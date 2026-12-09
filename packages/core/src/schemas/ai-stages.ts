@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { HttpUrl, IsoDate } from './common.ts';
+import { HttpUrl, IsoDate, LocalTime } from './common.ts';
 import { PriceBasis } from './price.ts';
 import { ContactRole, ItemKind, LegMode, Ref, TripDocumentShape } from './trip-document.ts';
 
@@ -373,3 +373,104 @@ export const StoredAudit = z.object({
   dismissed: z.array(z.string()).default([]),
 });
 export type StoredAudit = z.infer<typeof StoredAudit>;
+
+/** Godzina z danych lotu: lokalna godzina lotniska i jego strefa. */
+export const FlightTime = z.object({ date: IsoDate, time: LocalTime, tz: z.string().min(1) });
+export type FlightTime = z.infer<typeof FlightTime>;
+
+/** Jeden koniec lotu: lotnisko, godzina z rozkładu i aktualna (szacowana albo rzeczywista), terminal i bramka. */
+const FlightEnd = z.object({
+  airport: z.string().optional(),
+  scheduled: FlightTime.optional(),
+  revised: FlightTime.optional(),
+  terminal: z.string().optional(),
+  gate: z.string().optional(),
+});
+
+/**
+ * Stan lotu z AeroDataBox, tylko pola potrzebne do porównania z planem (warunki usługi pozwalają je trzymać przy
+ * wyjeździe właściciela, docs/USLUGI.md §14). `status` to wartość usługi (`FLIGHT_STATUS` w labels).
+ */
+export const FlightFact = z.object({
+  number: z.string(),
+  status: z.string(),
+  departure: FlightEnd,
+  arrival: FlightEnd,
+  /** Godzina aktualna z danych na żywo, a nie tylko rozkład. */
+  live: z.boolean().default(false),
+  updatedUtc: z.string().optional(),
+});
+export type FlightFact = z.infer<typeof FlightFact>;
+
+/** Sprawdzenie jednego lotu: znaleziony stan albo powód, dla którego go nie ma. */
+export const FlightLookup = z.object({
+  bookingRef: Ref,
+  number: z.string(),
+  date: IsoDate,
+  fact: FlightFact.optional(),
+  problem: z.string().optional(),
+});
+export type FlightLookup = z.infer<typeof FlightLookup>;
+
+/** Nowe godziny rezerwacji po zmianie rozkładu (tylko z danych przewoźnika, nigdy z AI). */
+export const BookingTimesUpdate = z.object({
+  bookingRef: Ref,
+  start: FlightTime.optional(),
+  end: FlightTime.optional(),
+});
+export type BookingTimesUpdate = z.infer<typeof BookingTimesUpdate>;
+
+/** Wynik sprawdzenia rezerwacji (`BOOKING_CHECK_STATE` w labels). */
+export const BookingCheckState = z.enum(['ok', 'changed', 'cancelled', 'unknown']);
+export type BookingCheckState = z.infer<typeof BookingCheckState>;
+
+const BookingCheckSuggestion = z.object({
+  /** Rezerwacja, której zmiana dotyczy. */
+  bookingRef: Ref.optional(),
+  /** Krótko: „Dzień 3: lot opóźniony o 1 h 20 min — przesuń odbiór auta”. */
+  title: text,
+  /** Z jakiego faktu to wynika (stan lotu, strona wydarzenia, wklejona wiadomość). */
+  why: text,
+  ops: z.array(PatchOp).min(1).max(8),
+  /**
+   * Nowe godziny samej rezerwacji, gdy zmianę podaje strona albo wklejona wiadomość (strefa zostaje z rezerwacji).
+   * Przy lotach z AeroDataBox wpisuje je kod.
+   */
+  newBookingTimes: z
+    .object({ start: z.object({ date: IsoDate, time: LocalTime }).optional(), end: z.object({ date: IsoDate, time: LocalTime }).optional() })
+    .optional(),
+});
+
+/**
+ * Sprawdzenie aktualności rezerwacji z AI (strona dostrajania): dla każdej sprawdzanej rezerwacji stan z faktów
+ * (lot z AeroDataBox, strona wydarzenia, wklejona wiadomość) i propozycje zmian w planie, każda z własną łatką.
+ */
+export const BookingCheck = z.object({
+  /** Dwa–trzy zdania: co się zmieniło i co najpilniejsze. */
+  summary: text,
+  bookings: z.array(z.object({ bookingRef: Ref, state: BookingCheckState, detail: text })).max(30),
+  suggestions: z.array(BookingCheckSuggestion).max(12),
+});
+export type BookingCheck = z.infer<typeof BookingCheck>;
+
+/** Sprawdzenie zapisane w `ai_runs.output` (stage `booking_check`): fakty, wynik, propozycje z numerami i decyzje. */
+export const StoredBookingCheck = z.object({
+  check: BookingCheck.extend({
+    suggestions: z.array(
+      BookingCheckSuggestion.extend({
+        id: z.string(),
+        // Propozycja z samą zmianą rozkładu w rezerwacji może nie mieć operacji na planie.
+        ops: z.array(PatchOp).max(8),
+        bookingTimes: BookingTimesUpdate.optional(),
+      }),
+    ),
+  }),
+  flights: z.array(FlightLookup).default([]),
+  pages: z.array(z.object({ bookingRef: Ref, url: HttpUrl, problem: z.string().optional() })).default([]),
+  skipped: z.array(z.object({ bookingRef: Ref, reason: z.string() })).default([]),
+  pasted: z.boolean().default(false),
+  applied: z.array(z.string()).default([]),
+  dismissed: z.array(z.string()).default([]),
+});
+export type StoredBookingCheck = z.infer<typeof StoredBookingCheck>;
+export type BookingCheckSuggestion = StoredBookingCheck['check']['suggestions'][number];

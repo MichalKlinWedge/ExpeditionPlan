@@ -423,7 +423,14 @@ export function applyPatch(doc: Doc, patch: PlanPatch, locked: ReadonlySet<strin
             op.field === 'durationMin'
               ? { durationMin: Number(op.value) }
               : op.field === 'start'
-                ? { time: { precision: target!.time?.precision === 'exact' ? 'exact' : 'approx', start: String(op.value) } }
+                ? {
+                    // Strefa punktu zostaje: przylot w innej strefie niż dzień nie zmienia znaczenia godziny.
+                    time: {
+                      precision: target!.time?.precision === 'exact' ? 'exact' : 'approx',
+                      start: String(op.value),
+                      ...(target!.time && 'tz' in target!.time && target!.time.tz ? { tz: target!.time.tz } : {}),
+                    },
+                  }
                 : { [op.field]: String(op.value) };
           next = updateItem(current, op.itemRef, patchFields)?.doc ?? null;
           text = `„${target!.title}”: ${op.field === 'durationMin' ? 'czas' : op.field === 'start' ? 'godzina' : op.field === 'title' ? 'nazwa' : 'opis'} → ${op.value}${op.field === 'durationMin' ? ' min' : ''}`;

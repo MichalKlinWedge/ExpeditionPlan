@@ -110,6 +110,26 @@ export const AUDIT_SEVERITY: Record<string, string> = { error: 'błąd', warning
 /** Rodzaj uwagi z kontroli wyjazdu (`AuditCategory`). */
 export const AUDIT_CATEGORY: Record<string, string> = { consistency: 'niespójność', mistake: 'błąd w planie', risk: 'zagrożenie', missing: 'brak' };
 
+/** Wynik sprawdzenia rezerwacji (`BookingCheckState`). */
+export const BOOKING_CHECK_STATE: Record<string, string> = { ok: 'aktualna', changed: 'zmiana', cancelled: 'odwołana', unknown: 'nie wiadomo' };
+
+/** Stan lotu z AeroDataBox (`FlightFact.status`). */
+export const FLIGHT_STATUS: Record<string, string> = {
+  Unknown: 'stan nieznany',
+  Expected: 'planowy',
+  EnRoute: 'w powietrzu',
+  CheckIn: 'odprawa',
+  Boarding: 'wejście na pokład',
+  GateClosed: 'wejście zamknięte',
+  Departed: 'wystartował',
+  Delayed: 'opóźniony',
+  Approaching: 'podchodzi do lądowania',
+  Arrived: 'wylądował',
+  Canceled: 'odwołany',
+  Diverted: 'skierowany na inne lotnisko',
+  CanceledUncertain: 'prawdopodobnie odwołany',
+};
+
 /** Środek przejazdu (`LegMode`). */
 export const LEG_MODE: Record<string, string> = {
   walk: 'pieszo',

@@ -34,6 +34,7 @@ Kontekst projektu przyjęty do werdyktów: D1 = „ja + znajomi”, APK spoza Go
 | Android Geofencing | audio przy punkcie | 100 aktywnych geofence na aplikację i użytkownika urządzenia | promień ≥ 100 m (zalecane 100–150 m), opóźnienie ~2–3 min w tle | OK z warunkiem |
 | Gemini API (Google AI Studio) | AI: etapy planu, import, audio | darmowy limit per projekt, „best effort”, zmienny bez zapowiedzi (fora: ~20 zapytań/dzień dla 3.8 Flash, ~500 dla Flash-Lite; aktualne liczby tylko w AI Studio → Rate limits) | dane z darmowego limitu idą do ulepszania produktów Google, **ale w EOG/CH/UK obowiązują warunki płatne także dla darmowego limitu**; aplikacja dla użytkowników w EOG **tylko na Paid Services** (projekt z aktywnym rozliczeniem) | OK do testów (darmowy limit); produkcja = rozliczenia w projekcie Google Cloud (patrz §11) |
 | Wikipedia / Wikimedia Commons (API) | przewodnik po punkcie: artykuł, zdjęcia | brak kwot; zapytania po kolei, nie równolegle | identyfikujący User-Agent z kontaktem; tekst CC BY-SA 4.0 (opis pochodny z atrybucją i tą licencją), zdjęcia — licencja każdego pliku osobno | OK z warunkiem (atrybucja, patrz §12) |
+| AeroDataBox (RapidAPI, plan Basic) | „Sprawdź rezerwacje”: stan lotu po numerze i dacie | 400 jednostek/mies., 1 zapytanie/s; stan lotu = 2 jednostki (ok. 200 lotów) | tylko niekomercyjnie, wzmianka o źródle; przechowywanie potrzebnych pól tylko przy wyjeździe właściciela („User records”) | OK z warunkiem (§14) |
 
 ---
 
@@ -356,6 +357,19 @@ Przy tym formularzu jest link „Szukaj … na Tripadvisor” (`tripadvisorSearc
 ### Booking.com (nocleg, 5.11.2026)
 
 Kod nie pobiera stron Booking.com ani nie czyta ich automatycznie: warunki serwisu zabraniają automatycznego odczytu, a API partnerskie jest dla nas niedostępne (SPECYFIKACJA W1). Jedyne, co robi: link do wyszukiwania w serwisie (`planner/src/logistics.ts`, „Szukaj w Booking.com”) i link do obiektu wklejony przez użytkownika (`core/lodging-info.ts`). Dane noclegu pochodzą z tekstu, który użytkownik sam wkleił (`planner/src/lodging.ts`), po podglądzie zmian.
+
+## 14. AeroDataBox — stan lotów (sprawdzone 9.12.2026)
+
+„Sprawdź rezerwacje” na stronie dostrajania (`packages/planner/src/booking-check.ts`, `apps/web/src/app/booking-check-actions.ts`) pyta o lot z numerem z rezerwacji: `GET /flights/number/{numer}/{data}` (`dateLocalRole=Departure`, a gdy rezerwacja ma tylko przylot — `Arrival`), tylko na kliknięcie organizatora, po kolei z przerwą 1,1 s. Odpowiedź (tablica `FlightContract`): `status` (Expected, Delayed, Canceled, Diverted…), przy wylocie i przylocie `scheduledTime` i `revisedTime` (`local` z przesunięciem strefy), lotnisko ze strefą, terminal, wyjście. Brak lotu = 204. Źródła: https://aerodatabox.com/pricing , https://aerodatabox.com/terms/ , https://aerodatabox.com/2026-09-terms-update , specyfikacja https://doc.aerodatabox.com/docs/openapi-rapidapi-v1.yaml
+
+- **Plan i klucz:** RapidAPI, plan Basic „free forever”: 400 jednostek miesięcznie, 1 zapytanie na sekundę, stan lotu to zapytanie TIER 2 = 2 jednostki. Nagłówki `X-RapidAPI-Key` i `X-RapidAPI-Host: aerodatabox.p.rapidapi.com`. Bezpośrednie API (`https://api.aerodatabox.com/`, nagłówek `X-Api-Key`) jest darmowe tylko w zamian za dane ADS-B — dlatego domyślnie RapidAPI (`AERODATABOX_API_KEY`, opcjonalnie `AERODATABOX_API_URL`). Na API.market Basic to tylko 7-dniowa próba.
+- **Użycie:** od aktualizacji warunków z września 2026 użycie komercyjne nie jest dozwolone na planach darmowych i Basic. ExpeditionPlan jest niekomercyjny; przy płatnym udostępnianiu trzeba płatnego planu.
+- **Przechowywanie:** domyślnie najwyżej 7 dni, ale wyjątek „User records” pozwala trzymać dane lotu w rekordzie podróży użytkownika tak długo jak ten rekord, jeśli widzi go tylko właściciel, operator i osoby, którym właściciel go udostępnił, i jeśli to tylko potrzebne pola. Zapisujemy więc w `ai_runs` wyjazdu tylko numer, stan, godziny, lotnisko, terminal i wyjście (`FlightFact`), nigdy całą odpowiedź, a do planu trafiają godziny dopiero po „Zastosuj”. Nie zbieramy lotów w żadną wspólną bazę.
+- **Atrybucja:** na planach darmowych i Basic wymagana przy publikacji opartej na danych; karta pokazuje „Dane lotów: AeroDataBox” z linkiem.
+- **Jakość:** usługa nie gwarantuje danych (mogą być opóźnione albo niepełne), loty do roku naprzód; godzina aktualna pojawia się zwykle dopiero blisko lotu. Karta prosi o potwierdzenie u przewoźnika.
+- **Odrzucone:** aviationstack (100 zapytań, ale lot po dacie i loty przyszłe tylko od płatnego planu, warunki API nieczytelne), Gemini Grounding (§11 — wyników nie wolno zapisywać), strony linii lotniczych (blokują automatyczny odczyt).
+
+Strony biletów i wydarzeń z linku rezerwacji (albo strony miejsca punktu) czyta się na zasadach §13: tylko strona własna (`venueSiteProblem`), `robots.txt`, jedno odczytanie, bez PDF-ów. Tekst strony i wklejona wiadomość idą tylko do AI, w bazie zostaje adres strony i krótki wniosek.
 
 ## Wnioski dla specyfikacji
 

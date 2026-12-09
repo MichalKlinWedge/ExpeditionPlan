@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
-import { dayChip, PlanPatch, scheduleDay, SLACK_LABEL, StoredAudit, type TripDocument } from "@expeditionplan/core";
-import { applyPatch } from "@expeditionplan/planner";
+import { dayChip, PlanPatch, scheduleDay, SLACK_LABEL, StoredAudit, StoredBookingCheck, type TripDocument } from "@expeditionplan/core";
+import { applyBookingSuggestion, applyPatch, pendingBookingSuggestions } from "@expeditionplan/planner";
 import { dbLoadError, lockedRefs, type PullPayload, stateFromPayload, uuidv7 } from "@expeditionplan/sync";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { BookingCheck } from "@/components/booking-check";
 import { Loading, Shell } from "@/components/shell";
 import { PageHeader } from "@/components/page-header";
 import { type Preview, TuneChat } from "@/components/tune-chat";
@@ -47,12 +48,13 @@ function daySummary(doc: TripDocument, dayRef: string): string {
 async function Tune({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireUser(`/trips/${id}/tune`);
-  const [{ data, error }, membership, messages, runRow, auditRow] = await Promise.all([
+  const [{ data, error }, membership, messages, runRow, auditRow, checkRow] = await Promise.all([
     supabase.rpc("pull_changes", { p_trip: id, p_since: 0 }),
     supabase.from("my_trips").select("role").eq("id", id).maybeSingle(),
     supabase.from("ai_messages").select("role, content").eq("trip_id", id).order("created_at", { ascending: false }).limit(20),
     supabase.from("ai_runs").select("id, output").eq("trip_id", id).eq("stage", "tune").eq("status", "ok").order("created_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("ai_runs").select("id, output, created_at").eq("trip_id", id).eq("stage", "audit").eq("status", "ok").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("ai_runs").select("id, output, created_at").eq("trip_id", id).eq("stage", "booking_check").eq("status", "ok").order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   if (error) return <p className="text-sm msg-error">{dbLoadError(error)}</p>;
   if (data === null) notFound();
@@ -85,6 +87,13 @@ async function Tune({ params }: { params: Promise<{ id: string }> }) {
 
   const audit = StoredAudit.safeParse(auditRow.data?.output);
   const auditRun = auditRow.data && audit.success ? { id: auditRow.data.id, createdAt: auditRow.data.created_at, stored: audit.data } : null;
+  // Sprawdzenie rezerwacji: podgląd każdej otwartej propozycji liczony od nowa na obecnym planie.
+  const check = StoredBookingCheck.safeParse(checkRow.data?.output);
+  const checkRun = checkRow.data && check.success ? { id: checkRow.data.id, createdAt: checkRow.data.created_at, stored: check.data } : null;
+  const checkPreviews =
+    checkRun === null
+      ? {}
+      : Object.fromEntries(pendingBookingSuggestions(checkRun.stored).map((each) => [each.id, applyBookingSuggestion(doc, lockedRefs(payload.tables), each, uuidv7).results]));
   const names = {
     days: Object.fromEntries(doc.days.map((day, index) => [day.ref, `Dzień ${index + 1} · ${dayChip(day.date)}`])),
     items: Object.fromEntries(doc.items.map((item) => [item.ref, item.title])),
@@ -99,6 +108,7 @@ async function Tune({ params }: { params: Promise<{ id: string }> }) {
         intro={<>Napisz, co zmienić. AI proponuje łatkę — konkretne operacje na punktach — a do planu trafia dopiero po „Zastosuj”. Punkty zmienione ręcznie zostają nietknięte.</>}
       />
       <TripAudit tripId={id} run={auditRun} names={names} />
+      <BookingCheck tripId={id} run={checkRun} bookings={names.bookings} previews={checkPreviews} />
       <TuneChat tripId={id} turns={(messages.data ?? []).reverse()} preview={preview} />
       <p>
         <Link href={`/trips/${id}/plan`} className="btn-secondary btn-sm">
