@@ -165,8 +165,8 @@ function Photo({ path }: { path: string }) {
  * Zdjęcia punktu planu w jego szczegółach: wpisy dziennika z `item_id` punktu i dodawanie nowych (dzień punktu).
  * Bez zalogowania tylko podgląd. Te same wpisy są w zakładce Dziennik.
  */
-export function ItemPhotos({ trip, tripId, itemRef, userId, canEditAll, onChanged }: { trip: CachedTrip; tripId: string; itemRef: string; userId: string | null; canEditAll: boolean; onChanged?: () => void }) {
-  const [writing, setWriting] = useState(false);
+export function ItemPhotos({ trip, tripId, itemRef, userId, canEditAll, onChanged, startWriting = false }: { trip: CachedTrip; tripId: string; itemRef: string; userId: string | null; canEditAll: boolean; onChanged?: () => void; startWriting?: boolean }) {
+  const [writing, setWriting] = useState(startWriting);
   const itemId = trip.ids[itemRef];
   const item = trip.state.doc.items.find((each) => each.ref === itemRef);
   const day = trip.state.doc.days.find((each) => each.ref === item?.dayRef);

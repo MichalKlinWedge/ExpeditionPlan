@@ -41,6 +41,7 @@ import { EndPointLine } from '@/features/plan/end-weather';
 import { guidedPlaces, ItemDetails, itemGuide, placeGuided, prefetchGuideImages } from '@/features/plan/item-details';
 import { DayPicker, ItemEditor, type ItemFields, type PlaceChange } from '@/features/plan/item-editor';
 import { type MemoAccess, MemoLines, MemoSheet, type MemoSubject } from '@/features/plan/plan-memos';
+import { ItemPhotoSheet, itemPhotoCount } from '@/features/plan/item-photo-sheet';
 import { PoolView } from '@/features/plan/pool-view';
 import { ChoicesSection } from '@/features/plan/choices-section';
 import { type Voting } from '@/features/plan/variant-choice';
@@ -135,6 +136,7 @@ export function Plan({ tripId, signedIn, canAct, canAddExpense, userId, onClose,
   const [trip, setTrip] = useState<CachedTrip | null>(null);
   /** Okno dopisków (punkt albo nocleg). */
   const [memoSubject, setMemoSubject] = useState<MemoSubject | null>(null);
+  const [photoRef, setPhotoRef] = useState<string | null>(null);
   /** „Co nowego” — zmiany innych od ostatniej wizyty (online). */
   const [news, setNews] = useState<NewsSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -640,6 +642,8 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
                   guided={trip === null ? undefined : new Set(trip.state.doc.items.filter((each) => itemGuide(trip, each) !== null).map((each) => each.ref))}
                   onMapTouch={setMapTouch}
                   memos={memoAccess === null ? undefined : { list: memoAccess.list, open: setMemoSubject }}
+                  // Zdjęcia przy punkcie (dziennik): liczba na karcie i okno dodawania — zalogowany uczestnik, też offline.
+                  photos={signedIn && trip !== null ? { count: (itemRef) => itemPhotoCount(trip, itemRef), open: setPhotoRef } : undefined}
                   // Dzień trwa albo minął: punkty odhacza się na liście. Trwający kończy się teraz (jak „✓ Zrobione”
                   // w karcie „Teraz”), a miniony, przyszły i postój w trasie — tylko znak, bez zmiany godzin.
                   onCheck={
@@ -709,6 +713,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
           }}
         />
       )}
+      {trip !== null && signedIn && <ItemPhotoSheet trip={trip} tripId={tripId} itemRef={photoRef} userId={userId} canEditAll={canAct} onChanged={afterLocalWrite} onClose={() => setPhotoRef(null)} />}
       {trip !== null && memoAccess !== null && <MemoSheet trip={trip} tripId={tripId} subject={memoSubject} access={memoAccess} onClose={() => setMemoSubject(null)} />}
       {trip !== null && (
         <BookingSheet
@@ -776,6 +781,8 @@ type DayProps = {
   onMapTouch?: (touching: boolean) => void;
   /** Dzień trwa albo minął, a użytkownik może zapisywać zdarzenia: pole do odhaczenia przy każdym punkcie. */
   onCheck?: (item: DaySchedule['items'][number]) => void;
+  /** Zdjęcia punktu: liczba wpisów ze zdjęciem i okno „📷”. */
+  photos?: { count: (itemRef: string) => number; open: (itemRef: string) => void };
   /** Dopiski przy punktach i noclegu; `open` — okno dopisków. */
   memos?: { list: PlanMemo[]; open: (subject: MemoSubject) => void };
 };
@@ -827,7 +834,7 @@ function StopNumber({ n, pin, chosen, onPress }: { n: number; pin: MapPin | unde
   );
 }
 
-function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, endWeather, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck, memos }: DayProps) {
+function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, endWeather, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck, memos, photos }: DayProps) {
   const theme = useTheme();
   const { doc, inputs } = state;
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null);
@@ -1026,6 +1033,11 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
                 <ThemedText type="small" themeColor="textSecondary">
                   {routeStopsLabel(item)}
                 </ThemedText>
+              )}
+              {photos && source && (
+                <View style={styles.lodgingActions}>
+                  <AppButton small label={photos.count(source.ref) > 0 ? `📷 Zdjęcia (${photos.count(source.ref)})` : '📷 Dodaj zdjęcie'} onPress={() => photos.open(source.ref)} />
+                </View>
               )}
               {memos && source && (
                 <MemoLines
