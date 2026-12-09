@@ -1120,6 +1120,8 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
   const base = day.baseRef === undefined ? undefined : places.get(day.baseRef)?.name;
   const lodging = dayLodging(doc, dayRef);
   const lodgingTarget = lodging === null ? null : lodgingMemoTarget(lodging);
+  /** Okno dopisków punktu: sam punkt, a przy punkcie z miejscem także dopiski tego miejsca. */
+  const memoSubjectOf = (source: Item): MemoSubject => ({ target: { itemRef: source.ref }, title: source.title, ...(source.placeRef !== undefined ? { placeRef: source.placeRef, placeName: places.get(source.placeRef)?.name } : {}) });
   const sun = schedule?.facts.sun;
   // Wschód i zachód w godzinach planu: linia między punktami w miejscu tej godziny.
   // Do tego wolny czas między punktami; oba znaczniki po kolei godzin.
@@ -1294,6 +1296,12 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                       const memory = placeRef === undefined ? undefined : placeMemories?.[placeRef];
                       return memory === undefined || tripId === undefined ? null : <MemoryBadge memory={memory} href={`/trips/${tripId}/places?miejsce=${encodeURIComponent(placeRef!)}&wroc=${encodeURIComponent(`/trips/${tripId}/plan?day=${dayRef}`)}`} />;
                     })()}
+                    {/* Punkt bez dopisków: przycisk dodania; z dopiskami — „dopiski…” pod wierszem. */}
+                    {memos && source && itemMemos(memos.list, source).length === 0 && (
+                      <button type="button" onClick={() => memos.open(memoSubjectOf(source))} title="PIN do drzwi, kod do skrzynki, dokładny adres, numer pokoju, telefon" className="btn-mini ml-1.5 align-middle">
+                        📝 dopisek
+                      </button>
+                    )}
                     {photos && source && (
                       <button
                         type="button"
@@ -1405,7 +1413,7 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                   <div className="ml-31">
                     <MemoLines
                       memos={itemMemos(memos.list, source)}
-                      onOpen={() => memos.open({ target: { itemRef: source.ref }, title: item.title, ...(source.placeRef !== undefined ? { placeRef: source.placeRef, placeName: places.get(source.placeRef)?.name } : {}) })}
+                      onOpen={() => memos.open(memoSubjectOf(source))}
                     />
                   </div>
                 )}
