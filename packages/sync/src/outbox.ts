@@ -300,6 +300,30 @@ export function setTravelerIdNumbers(db: LocalDb, tripId: string, travelerId: st
   enqueue(db, 'traveler_id_numbers', { id: travelerId, trip_id: tripId, passport_no: numbers.passportNo, id_card_no: numbers.idCardNo, ekuz_no: numbers.ekuzNo });
 }
 
+/**
+ * Dopisek do punktu planu albo noclegu (PIN do drzwi, adres, telefon do gospodarza) — offline. Wiersz
+ * (`memoRow` w core) idzie na serwer w całości (upsert po id z klienta); nowy wpis ma nowe UUIDv7,
+ * poprawka — id istniejącego. Cudzy wpis zmieni tylko organizator i edytor, więc widzowi serwer
+ * taką poprawkę odrzuci (wycofana z telefonu). Zwraca id wpisu.
+ */
+export function saveMemo(db: LocalDb, row: Record<string, unknown> & { id: string; trip_id: string }): string {
+  const id = row.id;
+  // Autor i czas dopisania zostają z wiersza w telefonie (serwer i tak ich nie zmieni).
+  const local = db.all<{ data: string }>('select data from rows where tbl = ? and id = ?', ['plan_memos', id])[0];
+  const kept = local === undefined ? {} : (({ created_by, created_at }) => ({ created_by, created_at }))(JSON.parse(local.data) as Record<string, unknown>);
+  enqueue(db, 'plan_memos', { ...kept, ...row, id, deleted_at: null });
+  return id;
+}
+
+/** Usunięcie dopisku — miękkie (`deleted_at`); serwer czyści przy tym treść. */
+export function removeMemo(db: LocalDb, tripId: string, memoId: string): void {
+  const local = db.all<{ data: string }>('select data from rows where tbl = ? and id = ?', ['plan_memos', memoId])[0];
+  if (local === undefined) throw new Error('Tego dopisku nie ma w bazie telefonu — odśwież plan');
+  const row = JSON.parse(local.data) as Record<string, unknown>;
+  const target = { item_id: row.item_id ?? null, place_id: row.place_id ?? null, booking_id: row.booking_id ?? null };
+  enqueue(db, 'plan_memos', { id: memoId, trip_id: tripId, ...target, kind: row.kind ?? 'text', label: null, value: '', deleted_at: new Date().toISOString() });
+}
+
 export function pendingCount(db: LocalDb): number {
   return db.all<{ n: number }>('select count(*) as n from outbox')[0]?.n ?? 0;
 }

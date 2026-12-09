@@ -13,7 +13,7 @@ import type { Remote, ServerRow } from './remote.ts';
 /**
  * `ids`: ref → id wierszy (zdarzenia dnia i edycja planu zapisują się po id); `pending` — zapisy
  * czekające na sieć; `live` — wiersze spoza dokumentu planu (portfel, odhaczenia pakowania,
- * uczestnicy z kontem, numery dokumentów osób, sejf dokumentów — tylko te, które RLS pozwala zobaczyć), bez usuniętych,
+ * uczestnicy z kontem, numery dokumentów osób, dopiski do planu, sejf dokumentów — tylko te, które RLS pozwala zobaczyć), bez usuniętych,
  * razem z zapisami z telefonu.
  */
 export type CachedTrip = {
@@ -21,7 +21,7 @@ export type CachedTrip = {
   syncedAt: string;
   ids: Record<string, string>;
   pending: number;
-  live: { expenses: ServerRow[]; packingChecks: ServerRow[]; packingCarriers: ServerRow[]; votes: ServerRow[]; travelers: ServerRow[]; idNumbers: ServerRow[]; documents: ServerRow[]; journal: ServerRow[]; guides: ServerRow[] };
+  live: { expenses: ServerRow[]; packingChecks: ServerRow[]; packingCarriers: ServerRow[]; votes: ServerRow[]; travelers: ServerRow[]; idNumbers: ServerRow[]; memos: ServerRow[]; documents: ServerRow[]; journal: ServerRow[]; guides: ServerRow[] };
 };
 
 /** Stan z SQLite albo `null`, gdy wyjazd nie był jeszcze pobrany na telefon. */
@@ -39,7 +39,7 @@ export function cachedTrip(db: LocalDb, tripId: string): CachedTrip | null {
     syncedAt: synced.synced_at,
     ids: refIndex(tables),
     pending: pendingCount(db),
-    live: { expenses: alive('expenses'), packingChecks: alive('packing_checks'), packingCarriers: alive('packing_carriers'), votes: alive('trip_votes'), travelers: alive('travelers'), idNumbers: alive('traveler_id_numbers'), documents: alive('documents'), journal: alive('journal_entries'), guides: alive('audio_guides') },
+    live: { expenses: alive('expenses'), packingChecks: alive('packing_checks'), packingCarriers: alive('packing_carriers'), votes: alive('trip_votes'), travelers: alive('travelers'), idNumbers: alive('traveler_id_numbers'), memos: alive('plan_memos'), documents: alive('documents'), journal: alive('journal_entries'), guides: alive('audio_guides') },
   };
 }
 

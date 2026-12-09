@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { bookingContacts, dayLabel, flightLine, flightOf, footRouteUrl, formatMinutes, guideFor, guideLinkTargets, type GuideRow, guideRowFor, isFootRouteItem, isTransitItem, ITEM_KIND, itemIcon, itemKindLabel, placeLinks, planLegLine, legRouteLink, lodgingBooking, lodgingDetails, lodgingLink, transitDetailRows, transitRouteUrl, transitShapeRequest, type TripDocument } from "@expeditionplan/core";
 import { bookingDetails, itemBookingRef, localToday, vaultDocument, type VaultDocument } from "@expeditionplan/core";
-import { carRouteFromItem, itemRouteRef, routeChoices, routeFacts, routeKindFor } from "@expeditionplan/core";
+import { carRouteFromItem, itemRouteRef, memosFromRows, routeChoices, routeFacts, routeKindFor } from "@expeditionplan/core";
 import { dbLoadError, type PullPayload, refIndex, stateFromPayload, type TripState } from "@expeditionplan/sync";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -33,6 +33,7 @@ import { TransitDetails, TransitEditor } from "@/components/transit-editor";
 import { Loading, Shell } from "@/components/shell";
 import { PageHeader } from "@/components/page-header";
 import { ItemPlaceMemory } from "@/components/item-place-memory";
+import { MemoPanel } from "@/components/plan-memos";
 import { requireUser } from "@/lib/auth";
 import { WebLinks } from "@/components/web-links";
 
@@ -156,6 +157,15 @@ async function ItemCard({ params }: { params: Promise<{ id: string; ref: string 
       />
 
       <ItemPlanNav tripId={id} doc={doc} inputs={inputs} itemRef={item.ref} {...(editing ? { editor: <ItemHeaderEditor tripId={id} doc={doc} ids={ids} itemRef={item.ref} /> } : {})} />
+
+      {/* Dopiski z terenu (PIN, adres, telefon): dopisuje każdy uczestnik, bez trybu edycji; telefon także offline. */}
+      <section className="card flex flex-col gap-2 p-4 text-sm">
+        <h2 className="card-title">📝 Dopiski</h2>
+        <MemoPanel
+          memos={{ tripId: id, list: memosFromRows(payload.tables.plan_memos ?? [], new Map(Object.entries(ids).map(([ref, rowId]) => [rowId, ref]))), userId, canEditAll: canEdit }}
+          subject={{ target: { itemRef: item.ref }, title: item.title, ...(item.placeRef !== undefined ? { placeRef: item.placeRef, placeName: doc.places.find((each) => each.ref === item.placeRef)?.name } : {}) }}
+        />
+      </section>
 
       {hasInfo && (
       <section className="card flex flex-col gap-2 p-4 text-sm">

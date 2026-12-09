@@ -1,4 +1,4 @@
-import { activeVariants as resolveVariants, addItem, addPoolItem, capitalized, extraAsItem, extraPins, itemExtras, NOTABLE_EXTRAS, dayLabel, dayLodging, dayGaps, type DaySchedule, daySunMarks, type DayWeather, type EndPointWeather, formatMinutes, documentProblem, type EatOutEdit, flightLine, flightOf, hasScenarios, instantToZoned, ITEM_KIND, itemBookingRef, itemIcon, ItemInUseError, itemKindLabel, planLegLine, LODGING_STOP, lodgingContacts, mapCoverage, type MapPin, missingOnMap, moveToDay, moveWithinDay, type PlanEdit, type PlanItem, plural, proposeCuts, removeItemClosingGap, routeStopsLabel, setItemPlace, setLegRoute, routeStopTime, type Scenario, scheduleDay, type ScheduleWarning, transitLines, updateItem, votesFromRows, weatherLine, weatherVariantHint } from '@expeditionplan/core';
+import { activeVariants as resolveVariants, addItem, itemMemos, lodgingMemoTarget, memosFor, memosFromRows, type PlanMemo, addPoolItem, capitalized, extraAsItem, extraPins, itemExtras, NOTABLE_EXTRAS, dayLabel, dayLodging, dayGaps, type DaySchedule, daySunMarks, type DayWeather, type EndPointWeather, formatMinutes, documentProblem, type EatOutEdit, flightLine, flightOf, hasScenarios, instantToZoned, ITEM_KIND, itemBookingRef, itemIcon, ItemInUseError, itemKindLabel, planLegLine, LODGING_STOP, lodgingContacts, mapCoverage, type MapPin, missingOnMap, moveToDay, moveWithinDay, type PlanEdit, type PlanItem, plural, proposeCuts, removeItemClosingGap, routeStopsLabel, setItemPlace, setLegRoute, routeStopTime, type Scenario, scheduleDay, type ScheduleWarning, transitLines, updateItem, votesFromRows, weatherLine, weatherVariantHint } from '@expeditionplan/core';
 import {
   type CachedTrip,
   cachedTrip,
@@ -40,6 +40,7 @@ import { PlacePin } from '@/features/plan/place-pin';
 import { EndPointLine } from '@/features/plan/end-weather';
 import { guidedPlaces, ItemDetails, itemGuide, placeGuided, prefetchGuideImages } from '@/features/plan/item-details';
 import { DayPicker, ItemEditor, type ItemFields, type PlaceChange } from '@/features/plan/item-editor';
+import { type MemoAccess, MemoLines, MemoSheet, type MemoSubject } from '@/features/plan/plan-memos';
 import { PoolView } from '@/features/plan/pool-view';
 import { ChoicesSection } from '@/features/plan/choices-section';
 import { type Voting } from '@/features/plan/variant-choice';
@@ -132,6 +133,8 @@ export function Plan({ tripId, signedIn, canAct, canAddExpense, userId, onClose,
     if (tab !== undefined) setMode(tab);
   }, [tab]);
   const [trip, setTrip] = useState<CachedTrip | null>(null);
+  /** Okno dopisków (punkt albo nocleg). */
+  const [memoSubject, setMemoSubject] = useState<MemoSubject | null>(null);
   /** „Co nowego” — zmiany innych od ostatniej wizyty (online). */
   const [news, setNews] = useState<NewsSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -356,6 +359,12 @@ ${fresh.rejected[0]!.error}`);
     }
     void load(true);
   };
+
+  /** Dopiski do punktów i noclegów (PIN, adres, telefon) z SQLite — dopisuje każdy zalogowany uczestnik, także offline. */
+  const memoAccess: MemoAccess | null =
+    trip === null
+      ? null
+      : { list: memosFromRows(trip.live.memos, new Map(Object.entries(trip.ids).map(([ref, id]) => [id, ref]))), userId: signedIn ? userId : null, canEditAll: signedIn && canAct, canWrite: signedIn, onChanged: afterLocalWrite };
 
   /** Zdarzenie dnia: zapis lokalny (od razu w planie), potem wysyłka przy synchronizacji. */
   const record = (dayRef: string, itemRef: string, event: DayEvent) => {
@@ -630,6 +639,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
                   }}
                   guided={trip === null ? undefined : new Set(trip.state.doc.items.filter((each) => itemGuide(trip, each) !== null).map((each) => each.ref))}
                   onMapTouch={setMapTouch}
+                  memos={memoAccess === null ? undefined : { list: memoAccess.list, open: setMemoSubject }}
                   // Dzień trwa albo minął: punkty odhacza się na liście. Trwający kończy się teraz (jak „✓ Zrobione”
                   // w karcie „Teraz”), a miniony, przyszły i postój w trasie — tylko znak, bez zmiany godzin.
                   onCheck={
@@ -688,6 +698,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
           plan={{ scenario, variants }}
           // Atrakcja „po drodze” (poza planem) nie ma zdjęć punktu.
           journal={detail !== null && !trip.state.doc.items.some((each) => each.ref === detail.ref) ? undefined : { userId: signedIn ? userId : null, canEditAll: signedIn && canAct, onChanged: signedIn ? afterLocalWrite : undefined }}
+          memos={detail !== null && !trip.state.doc.items.some((each) => each.ref === detail.ref) ? undefined : (memoAccess ?? undefined)}
           onContacts={() => {
             setDetail(null);
             showContacts();
@@ -698,6 +709,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
           }}
         />
       )}
+      {trip !== null && memoAccess !== null && <MemoSheet trip={trip} tripId={tripId} subject={memoSubject} access={memoAccess} onClose={() => setMemoSubject(null)} />}
       {trip !== null && (
         <BookingSheet
           trip={trip}
@@ -764,6 +776,8 @@ type DayProps = {
   onMapTouch?: (touching: boolean) => void;
   /** Dzień trwa albo minął, a użytkownik może zapisywać zdarzenia: pole do odhaczenia przy każdym punkcie. */
   onCheck?: (item: DaySchedule['items'][number]) => void;
+  /** Dopiski przy punktach i noclegu; `open` — okno dopisków. */
+  memos?: { list: PlanMemo[]; open: (subject: MemoSubject) => void };
 };
 
 /** Miejsce punktu (tylko ten punkt) albo końce przejazdu; nowe nazwy tworzą miejsca bez współrzędnych. */
@@ -813,7 +827,7 @@ function StopNumber({ n, pin, chosen, onPress }: { n: number; pin: MapPin | unde
   );
 }
 
-function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, endWeather, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck }: DayProps) {
+function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, endWeather, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck, memos }: DayProps) {
   const theme = useTheme();
   const { doc, inputs } = state;
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null);
@@ -838,6 +852,7 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
   const byRef = new Map(doc.items.map((item) => [item.ref, item]));
   const base = day.baseRef === undefined ? undefined : places.get(day.baseRef)?.name;
   const lodging = dayLodging(doc, dayRef);
+  const lodgingTarget = lodging === null ? null : lodgingMemoTarget(lodging);
   const lodgingPlace = lodging?.placeRef === undefined ? undefined : doc.places.find((each) => each.ref === lodging.placeRef);
   const sun = schedule?.facts.sun;
   // Wschód i zachód w godzinach planu: linia między kartami w miejscu tej godziny.
@@ -1010,6 +1025,12 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
                   {routeStopsLabel(item)}
                 </ThemedText>
               )}
+              {memos && source && (
+                <MemoLines
+                  memos={itemMemos(memos.list, source)}
+                  onPress={() => memos.open({ target: { itemRef: source.ref }, title: source.title, ...(source.placeRef !== undefined ? { placeRef: source.placeRef, placeName: places.get(source.placeRef)?.name } : {}) })}
+                />
+              )}
               {(() => {
                 const marks = extras.get(item.ref);
                 if (marks === undefined) return null;
@@ -1107,10 +1128,14 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
               brak na mapie (miejsce bez współrzędnych)
             </ThemedText>
           )}
-          {lodgingPlace !== undefined && (
-            // Pinezka: miejsce noclegu w Mapach Google.
+          {memos && lodgingTarget !== null && <MemoLines memos={memosFor(memos.list, lodgingTarget)} onPress={() => memos.open({ target: lodgingTarget, title: `Nocleg: ${lodging.name}` })} />}
+          {(lodgingPlace !== undefined || (memos && lodgingTarget !== null)) && (
+            // Pinezka: miejsce noclegu w Mapach Google; dopiski noclegu (PIN do drzwi, adres, gospodarz).
             <View style={styles.lodgingActions}>
-              <PlacePin place={lodgingPlace} />
+              {lodgingPlace !== undefined && <PlacePin place={lodgingPlace} />}
+              {memos && lodgingTarget !== null && (
+                <AppButton small label={memosFor(memos.list, lodgingTarget).length > 0 ? '📝 Dopiski' : '📝 Dopisek'} onPress={() => memos.open({ target: lodgingTarget, title: `Nocleg: ${lodging.name}` })} />
+              )}
             </View>
           )}
           {/* Gospodarz i inne kontakty rezerwacji tej nocy — jedno dotknięcie = połączenie. */}

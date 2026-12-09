@@ -45,6 +45,7 @@ import { ItemFactsCard } from '@/features/plan/item-facts';
 import { type PlanChoice, PlanPlace } from '@/features/plan/plan-place';
 import { PlacePin } from '@/features/plan/place-pin';
 import { ItemPhotos } from '@/features/trip/journal-view';
+import { type MemoAccess, MemoPanel } from '@/features/plan/plan-memos';
 import { PlaceMemoryCard } from '@/features/plan/place-memory-card';
 import { TrackCard } from '@/features/plan/track-card';
 import { TrackProfileCard } from '@/features/plan/track-profile';
@@ -85,6 +86,8 @@ type Props = {
   plan?: PlanChoice;
   /** Zdjęcia punktu (dziennik): bez `onChanged` tylko podgląd, bez całości — brak sekcji. Wymaga `tripId`. */
   journal?: Journal;
+  /** Dopiski do punktu i jego miejsca (PIN, adres, telefon) — offline; bez — brak sekcji. Wymaga `tripId`. */
+  memos?: MemoAccess;
 };
 
 type Journal = { userId: string | null; canEditAll: boolean; onChanged?: () => void };
@@ -126,7 +129,7 @@ export function prefetchGuideImages(trip: CachedTrip) {
   if (urls.length > 0) void Image.prefetch(urls, 'disk').catch(() => undefined);
 }
 
-export function ItemDetails({ trip, item, onClose, autoPlay = false, tripId, online, onSaveEatOut, onContacts, plan, onMeal, journal }: Props) {
+export function ItemDetails({ trip, item, onClose, autoPlay = false, tripId, online, onSaveEatOut, onContacts, plan, onMeal, journal, memos }: Props) {
   // Przejścia po odnośnikach: stos punktów nad otwartym; nowy `item` z zewnątrz zaczyna od zera.
   // „Poprzedni” / „Następny” zastępują oglądany punkt (`base` albo szczyt stosu) — „← Wróć” nadal zamyka.
   const [path, setPath] = useState<{ root: string | null; base?: Item; stack: Item[] }>({ root: null, stack: [] });
@@ -152,7 +155,7 @@ export function ItemDetails({ trip, item, onClose, autoPlay = false, tripId, onl
         <ThemedView style={styles.fill}>
           <SafeAreaView style={styles.fill} edges={['top', 'bottom']}>
             {current !== null && (
-              <Details key={current.ref} trip={trip} item={current} onBack={back} backLabel={stack.length > 0 ? '← Wstecz' : '← Wróć'} onOpen={go} autoPlay={autoPlay && stack.length === 0 && base === undefined} tripId={tripId} online={online} onSaveEatOut={onSaveEatOut} onContacts={onContacts} onMeal={onMeal} plan={plan} onJump={jump} journal={journal} />
+              <Details key={current.ref} trip={trip} item={current} onBack={back} backLabel={stack.length > 0 ? '← Wstecz' : '← Wróć'} onOpen={go} autoPlay={autoPlay && stack.length === 0 && base === undefined} tripId={tripId} online={online} onSaveEatOut={onSaveEatOut} onContacts={onContacts} onMeal={onMeal} plan={plan} onJump={jump} journal={journal} memos={memos} />
             )}
           </SafeAreaView>
         </ThemedView>
@@ -177,9 +180,11 @@ type DetailsProps = {
   plan?: PlanChoice;
   onJump: (ref: string) => void;
   journal?: Journal;
+  /** Dopiski do punktu i jego miejsca (PIN, adres, telefon) — offline; bez — brak sekcji. Wymaga `tripId`. */
+  memos?: MemoAccess;
 };
 
-function Details({ trip, item, onBack, backLabel, onOpen, autoPlay, tripId, online, onSaveEatOut, onContacts, plan, onJump, onMeal, journal }: DetailsProps) {
+function Details({ trip, item, onBack, backLabel, onOpen, autoPlay, tripId, online, onSaveEatOut, onContacts, plan, onJump, onMeal, journal, memos }: DetailsProps) {
   const doc = trip.state.doc;
   const placeRef = item.leg?.toPlaceRef ?? item.placeRef;
   const place = placeRef === undefined ? undefined : doc.places.find((each) => each.ref === placeRef);
@@ -230,6 +235,13 @@ function Details({ trip, item, onBack, backLabel, onOpen, autoPlay, tripId, onli
           {itemIcon(doc, item)} {item.title}
         </ThemedText>
         <PlanPlace trip={trip} item={item} plan={plan} onJump={onJump} onBooking={setBooking} />
+        {/* Dopiski z terenu na górze: w drzwiach liczy się PIN, nie opis. */}
+        {memos !== undefined && tripId !== undefined && (
+          <View style={styles.memos}>
+            <ThemedText type="smallBold">📝 Dopiski</ThemedText>
+            <MemoPanel trip={trip} tripId={tripId} subject={memoSubject(doc, item)} access={memos} />
+          </View>
+        )}
         {place && (
           <View style={styles.row}>
             <View style={styles.grow}>
@@ -387,7 +399,14 @@ function Linked({ segments, onOpen }: { segments: GuideSegment[]; onOpen: (ref: 
   );
 }
 
+/** Dopiski punktu: jego własne, a obok — miejsca, w którym się odbywa. */
+function memoSubject(doc: CachedTrip['state']['doc'], item: Item) {
+  const place = item.placeRef === undefined ? undefined : doc.places.find((each) => each.ref === item.placeRef);
+  return { target: { itemRef: item.ref }, title: item.title, ...(place ? { placeRef: place.ref, placeName: place.name } : {}) };
+}
+
 const styles = StyleSheet.create({
+  memos: { gap: Spacing.one },
   eateries: { gap: Spacing.one },
   eatery: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.two },
   eaterySummary: { flexShrink: 1 },

@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, inject, it } from 'vitest';
 
-import { saveExpense, setCarrying, setPacked, setTravelerDocuments, setTravelerIdNumbers, setVote } from '../outbox.ts';
+import { memoRow, memosFromRows } from '@expeditionplan/core';
+
+import { removeMemo, saveExpense, saveMemo, setCarrying, setPacked, setTravelerDocuments, setTravelerIdNumbers, setVote } from '../outbox.ts';
 import { cachedTrip, refreshTrip, setTaskDone } from '../trip-cache.ts';
 import { uuidv7 } from '../uuid.ts';
 import { createDevice, createTestUser, loadFixture, seedTrip } from './helpers/harness.ts';
@@ -220,5 +222,50 @@ describe('portfel i pakowanie z telefonu', () => {
 
     const ownerView = await refreshTrip(owner.db, owner.remote, tripId);
     expect(Object.fromEntries(ownerView.live.idNumbers.map((row) => [row.id, row.passport_no]))).toEqual({ [mine!.id]: 'EA1234567', [other!.id]: 'EB0000001' });
+  });
+
+  it('dopiski: widz dopisuje PIN offline, cudzego nie zmieni, zmiana punktu planu ich nie rusza', async () => {
+    const owner = await device('memos-owner');
+    const viewer = await device('memos-viewer');
+    const { tripId } = await seedTrip(owner.client, loadFixture('dinara'));
+    const invite = await owner.client.rpc('create_invite', { p_trip: tripId, p_role: 'viewer' });
+    await viewer.client.rpc('accept_invite', { p_token: invite.data });
+
+    const first = await refreshTrip(viewer.db, viewer.remote, tripId);
+    const item = first.state.doc.items.find((each) => each.placeRef !== undefined)!;
+    viewer.setOffline(true);
+    const pin = saveMemo(viewer.db, memoRow(tripId, uuidv7(), { placeRef: item.placeRef! }, { label: 'PIN do drzwi', value: '4711', kind: 'code' }, first.ids));
+    const note = saveMemo(viewer.db, memoRow(tripId, uuidv7(), { itemRef: item.ref }, { label: '', value: 'wejście od podwórza', kind: 'text' }, first.ids));
+    const offline = cachedTrip(viewer.db, tripId)!;
+    const refOf = (ids: Record<string, string>) => new Map(Object.entries(ids).map(([ref, id]) => [id, ref]));
+    expect(memosFromRows(offline.live.memos, refOf(offline.ids)).map((memo) => memo.value)).toEqual(['4711', 'wejście od podwórza']);
+    viewer.setOffline(false);
+    expect((await refreshTrip(viewer.db, viewer.remote, tripId)).pending).toBe(0);
+
+    // Organizator zmienia punkt planu (jak edytor albo przeliczenie) — dopiski zostają przy nim.
+    const ownerView = await refreshTrip(owner.db, owner.remote, tripId);
+    await owner.client.from('items').update({ title: 'Nowa nazwa', user_locked: true }).eq('id', ownerView.ids[item.ref]!);
+    const seen = memosFromRows((await refreshTrip(owner.db, owner.remote, tripId)).live.memos, refOf(ownerView.ids));
+    expect(seen.map((memo) => [memo.value, memo.target])).toEqual([
+      ['4711', { placeRef: item.placeRef }],
+      ['wejście od podwórza', { itemRef: item.ref }],
+    ]);
+    expect(seen.every((memo) => memo.createdBy === viewer.user.id)).toBe(true);
+
+    // Organizator dopisuje swój; widz go nie poprawi (wycofane z telefonu), a swój usunie.
+    const own = saveMemo(owner.db, memoRow(tripId, uuidv7(), { itemRef: item.ref }, { label: 'Telefon do gospodarza', value: '+385 91 234 5678', kind: 'phone' }, ownerView.ids));
+    await refreshTrip(owner.db, owner.remote, tripId);
+    const synced = await refreshTrip(viewer.db, viewer.remote, tripId);
+    saveMemo(viewer.db, memoRow(tripId, own, { itemRef: item.ref }, { label: '', value: '000', kind: 'text' }, synced.ids));
+    removeMemo(viewer.db, tripId, note);
+    const after = await refreshTrip(viewer.db, viewer.remote, tripId);
+    expect(after.rejected.map((each) => each.id)).toEqual([own]);
+    const left = memosFromRows(after.live.memos, refOf(after.ids));
+    expect(left.map((memo) => [memo.id, memo.value])).toEqual([
+      [pin, '4711'],
+      [own, '+385 91 234 5678'],
+    ]);
+    const removed = await owner.client.from('plan_memos').select('value, deleted_at').eq('id', note).single();
+    expect(removed.data).toEqual({ value: '', deleted_at: expect.any(String) });
   });
 });

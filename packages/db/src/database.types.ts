@@ -841,6 +841,50 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"plan_memos": {
+                  Row: {
+                    "booking_id": string | null,"created_at": string,"created_by": string | null,"deleted_at": string | null,"id": string,"item_id": string | null,"kind": string,"label": string | null,"place_id": string | null,"row_version": number,"trip_id": string,"updated_at": string,"updated_by": string | null,"value": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "booking_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"deleted_at"?: string | null,"id": string,"item_id"?: string | null,"kind"?: string,"label"?: string | null,"place_id"?: string | null,"row_version"?: number,"trip_id": string,"updated_at"?: string,"updated_by"?: string | null,"value": string
+                  }
+                  Update: {
+                    "booking_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"deleted_at"?: string | null,"id"?: string,"item_id"?: string | null,"kind"?: string,"label"?: string | null,"place_id"?: string | null,"row_version"?: number,"trip_id"?: string,"updated_at"?: string,"updated_by"?: string | null,"value"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "plan_memos_booking_id_fkey"
+      columns: ["booking_id"]
+isOneToOne: false
+      referencedRelation: "bookings"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "plan_memos_item_id_fkey"
+      columns: ["item_id"]
+isOneToOne: false
+      referencedRelation: "items"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "plan_memos_place_id_fkey"
+      columns: ["place_id"]
+isOneToOne: false
+      referencedRelation: "places"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "plan_memos_trip_id_fkey"
+      columns: ["trip_id"]
+isOneToOne: false
+      referencedRelation: "my_trips"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "plan_memos_trip_id_fkey"
+      columns: ["trip_id"]
+isOneToOne: false
+      referencedRelation: "trips"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"plan_snapshots": {
                   Row: {
                     "created_at": string,"created_by": string,"deleted_at": string | null,"id": string,"label": string,"row_version": number,"snapshot": NonNullable<Json>,"trip_id": string,"updated_at": string,"updated_by": string | null
