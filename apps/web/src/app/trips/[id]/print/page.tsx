@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
-import { BOOKING_KIND, CONTACT_ROLE, dayItems, dayLabel, flightLine, flightOf, guideFor, type GuideRow, instantToZoned, itemIcon, planLegLine, routeStopsLabel, routeStopTime, scheduleDay, shortDate, transitLines, type TripDocument } from "@expeditionplan/core";
+import { activeVariants, BOOKING_KIND, CONTACT_ROLE, dayLabel, dayVariantLabels, flightLine, flightOf, guideFor, type GuideRow, instantToZoned, itemIcon, itemsForDay, planLegLine, routeStopsLabel, routeStopTime, scheduleDay, shortDate, transitLines, type TripDocument } from "@expeditionplan/core";
 import { dbLoadError, type PullPayload, refIndex, stateFromPayload } from "@expeditionplan/sync";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
-import { PrintButton } from "@/components/print-button";
 import { itemRouteLinks, RouteSiteLink } from "@/components/route-site-link";
+import { PrintVariants } from "@/components/print-variants";
 import { Loading } from "@/components/shell";
 import { requireUser } from "@/lib/auth";
 import { tripDates } from "@/lib/labels";
+import { chosenVariantsFromCookie } from "@/lib/plan-variants-server";
 import { tripStatsView } from "@/lib/trip-stats";
 
 export const metadata: Metadata = { title: "Wydruk planu — Expedition Planner" };
@@ -17,12 +18,48 @@ export const metadata: Metadata = { title: "Wydruk planu — Expedition Planner"
 /**
  * Plan do druku / PDF (zapas na papierze): kontakty, rezerwacje i dni z godzinami z silnika
  * (scenariusz optymistyczny, warianty i zdarzenia jak w planie), pod opisanymi punktami skrót
- * przewodnika (opis i trzy ciekawostki, raz na miejsce). Jasna kartka niezależnie od motywu;
- * przy druku znikają przyciski.
+ * przewodnika (opis i trzy ciekawostki, raz na miejsce). Warianty jak w widoku planu (ciasteczko `warianty_<trip>`,
+ * inaczej wybrane w planie); „Wszystkie warianty” dopisuje pod dniem punkty niewybranych wariantów z godzinami
+ * policzonymi dla nich. Jasna kartka niezależnie od motywu; przy druku znikają przyciski.
  */
 
 type Doc = TripDocument;
 type Booking = Doc["bookings"][number];
+type Row = ReturnType<typeof scheduleDay>["items"][number];
+type Options = NonNullable<Parameters<typeof scheduleDay>[2]>;
+
+/** Godziny dnia z silnika; gdy się nie da policzyć — same punkty dnia (te same warianty), bez godzin. */
+function dayRows(doc: Doc, dayRef: string, options: Options): { rows: Row[]; schedule: ReturnType<typeof scheduleDay> | null } {
+  try {
+    const schedule = scheduleDay(doc, dayRef, options);
+    return { rows: schedule.items, schedule };
+  } catch {
+    const rows = itemsForDay(doc, dayRef, options).map((item) => ({ ref: item.ref, title: item.title, startLocal: "", endLocal: "", durationMin: 0 }) as Row);
+    return { rows, schedule: null };
+  }
+}
+
+/** Niewybrane warianty dnia: ich własne punkty (godziny liczone z tym wariantem) i punkty wybranego wariantu, które zastępują. */
+function otherVariants(doc: Doc, dayRef: string, options: Options, chosenRows: Row[]) {
+  const active = activeVariants(doc, options.activeVariants);
+  const chosen = new Set(chosenRows.map((row) => row.ref));
+  return doc.variantGroups
+    .filter((group) => group.scope !== "booking" && group.scope !== "poll")
+    .flatMap((group) =>
+      doc.variants
+        .filter((variant) => variant.groupRef === group.ref && !active.has(variant.ref))
+        .flatMap((variant) => {
+          const own = new Set(doc.items.filter((item) => item.dayRef === dayRef && item.variantRefs.includes(variant.ref)).map((item) => item.ref));
+          const { rows } = dayRows(doc, dayRef, { ...options, activeVariants: { ...options.activeVariants, [group.ref]: variant.ref } });
+          const shown = new Set(rows.map((row) => row.ref));
+          const replaces = chosenRows.filter((row) => !shown.has(row.ref)).map((row) => row.title);
+          const added = rows.filter((row) => own.has(row.ref) && !chosen.has(row.ref));
+          if (added.length === 0 && replaces.length === 0) return [];
+          const current = doc.variants.find((each) => each.groupRef === group.ref && active.has(each.ref));
+          return [{ key: variant.ref, title: group.title, label: variant.label, current: current?.label, rows: added, replaces }];
+        }),
+    );
+}
 
 
 const at = (time: Booking["start"]) => (time ? `${shortDate(time.date)}${time.time ? ` ${time.precision === "approx" ? "ok. " : ""}${time.time}` : ""}` : "");
@@ -40,7 +77,7 @@ export default function PrintPage(props: PageProps<"/trips/[id]/print">) {
 async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireUser(`/trips/${id}/print`);
-  const { data, error } = await supabase.rpc("pull_changes", { p_trip: id, p_since: 0 });
+  const [{ data, error }, chosen] = await Promise.all([supabase.rpc("pull_changes", { p_trip: id, p_since: 0 }), chosenVariantsFromCookie(id)]);
   if (error) return <p className="p-6 text-sm msg-error">{dbLoadError(error)}</p>;
   if (data === null) notFound();
   const payload = data as PullPayload;
@@ -51,19 +88,64 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
   const printed = new Set<string>();
   const places = new Map(doc.places.map((place) => [place.ref, place]));
   const items = new Map(doc.items.map((item) => [item.ref, item]));
-  const options = { scenario: "optimistic" as const, activeVariants: inputs.activeVariants, delays: inputs.delays, skipRefs: inputs.skipRefs, done: inputs.done, pulled: inputs.pulled };
+  // Wybór z widoku planu tylko dla wariantów, które plan jeszcze ma.
+  const viewed = Object.fromEntries(Object.entries(chosen).filter(([group, ref]) => doc.variants.some((variant) => variant.ref === ref && variant.groupRef === group)));
+  const options: Options = { scenario: "optimistic", activeVariants: { ...inputs.activeVariants, ...viewed }, delays: inputs.delays, skipRefs: inputs.skipRefs, done: inputs.done, pulled: inputs.pulled };
   const contacts = doc.contacts.filter((contact) => contact.phone || contact.email);
   const bookings = doc.bookings.filter((booking) => !["idea", "candidate", "cancelled"].includes(booking.status));
   const stats = tripStatsView(doc, options);
+  const active = activeVariants(doc, options.activeVariants);
+  const days = doc.days.map((day) => {
+    const { rows, schedule } = dayRows(doc, day.ref, options);
+    return { day, rows, schedule, chosen: dayVariantLabels(doc, day.ref, active), others: otherVariants(doc, day.ref, options, rows) };
+  });
+  const alternatives = days.reduce((sum, each) => sum + each.others.length, 0);
+
+  /** Wiersz punktu; `withGuide: false` w niewybranych wariantach — skrót przewodnika jest tylko w wybranym planie. */
+  const itemRow = (row: Row, withGuide = true) => {
+    const item = items.get(row.ref);
+    const place = item?.placeRef === undefined ? undefined : places.get(item.placeRef)?.name;
+    const leg = item === undefined ? null : [transitLines(item), planLegLine(doc, item)].filter(Boolean).join(" · ") || null;
+    const flight = item === undefined ? undefined : flightOf(doc, item);
+    const extra = [place, leg, routeStopsLabel(row), flight ? flightLine(flight) : undefined].filter(Boolean).join(" · ");
+    const guideKey = item?.leg?.toPlaceRef ?? item?.placeRef ?? item?.ref;
+    const guide = !withGuide || item === undefined || guideKey === undefined || printed.has(guideKey) ? null : guideFor(guides, ids[item.ref], ids[guideKey]);
+    if (guide !== null && guideKey !== undefined) printed.add(guideKey);
+    return (
+      <tr key={row.ref} className="break-inside-avoid border-b border-zinc-100 align-top">
+        <td className="w-24 py-0.5 pr-2 font-mono whitespace-nowrap">{row.routeStop ? routeStopTime(row.durationMin) : row.startLocal ? `${row.startLocal}–${row.endLocal}` : ""}</td>
+        <td className="w-6 py-0.5">{item ? itemIcon(doc, item) : ""}</td>
+        <td className={`py-0.5 ${row.routeStop ? "pl-4" : ""}`}>
+          <strong className="font-semibold">{row.title}</strong>
+          {item && itemRouteLinks(doc, item).map(({ url, label }) => <RouteSiteLink key={url} url={url} label={label} className="ml-1.5" />)}
+          {extra && <span className="text-zinc-600"> · {extra}</span>}
+          {guide && (
+            <div className="mt-0.5 mb-1 border-l-2 border-zinc-300 pl-2 text-xs text-zinc-700">
+              <p>{guide.summary}</p>
+              {guide.facts.length > 0 && (
+                <ul className="ml-4 list-disc">
+                  {guide.facts.slice(0, 3).map((fact) => (
+                    <li key={fact}>{fact}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </td>
+      </tr>
+    );
+  };
 
   return (
-    <article className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8 text-sm print:max-w-none print:px-0 print:py-0">
-      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+    <PrintVariants
+      className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-8 text-sm print:max-w-none print:px-0 print:py-0"
+      alternatives={alternatives}
+      back={
         <Link href={`/trips/${id}`} className="back-link">
           ← {doc.trip.title}
         </Link>
-        <PrintButton />
-      </div>
+      }
+    >
 
       <header className="border-b-2 border-zinc-900 pb-3">
         <h1 className="font-display text-3xl font-bold">{doc.trip.title}</h1>
@@ -128,16 +210,9 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
         </section>
       )}
 
-      {doc.days.map((day, index) => {
-        let schedule: ReturnType<typeof scheduleDay> | null = null;
-        try {
-          schedule = scheduleDay(doc, day.ref, options);
-        } catch {
-          schedule = null;
-        }
+      {days.map(({ day, rows, schedule, chosen, others }, index) => {
         const base = day.baseRef === undefined ? undefined : places.get(day.baseRef)?.name;
         const sun = schedule?.facts.sun;
-        const rows = schedule?.items ?? dayItems(doc, day.ref).map((item) => ({ ref: item.ref, title: item.title, startLocal: "", endLocal: "", routeStop: undefined as true | undefined, durationMin: 0, routeStopsMin: undefined as number | undefined }));
         return (
           <section key={day.ref} className="break-inside-avoid-page flex flex-col gap-1">
             <h2 className="border-b border-zinc-400 pb-0.5 text-lg font-bold">
@@ -150,52 +225,33 @@ async function PrintDoc({ params }: { params: Promise<{ id: string }> }) {
               {base && sun?.sunrise != null ? " · " : ""}
               {sun?.sunrise != null && sun.sunset != null ? `wschód ${instantToZoned(sun.sunrise, day.tz).time} · zachód ${instantToZoned(sun.sunset, day.tz).time}` : ""}
             </p>
+            {chosen.length > 0 && <p className="text-xs text-zinc-600">Wariant: {chosen.join(" · ")}</p>}
             {day.summary && <p className="text-zinc-700">{day.summary}</p>}
             <table className="w-full border-collapse">
-              <tbody>
-                {rows.map((row) => {
-                  const item = items.get(row.ref);
-                  const place = item?.placeRef === undefined ? undefined : places.get(item.placeRef)?.name;
-                  const leg = item === undefined ? null : [transitLines(item), planLegLine(doc, item)].filter(Boolean).join(" · ") || null;
-                  const flight = item === undefined ? undefined : flightOf(doc, item);
-                  const extra = [place, leg, routeStopsLabel(row), flight ? flightLine(flight) : undefined].filter(Boolean).join(" · ");
-                  const guideKey = item?.leg?.toPlaceRef ?? item?.placeRef ?? item?.ref;
-                  const guide = item === undefined || guideKey === undefined || printed.has(guideKey) ? null : guideFor(guides, ids[item.ref], ids[guideKey]);
-                  if (guide !== null && guideKey !== undefined) printed.add(guideKey);
-                  return (
-                    <tr key={row.ref} className="break-inside-avoid border-b border-zinc-100 align-top">
-                      <td className="w-24 py-0.5 pr-2 font-mono whitespace-nowrap">{row.routeStop ? routeStopTime(row.durationMin) : row.startLocal ? `${row.startLocal}–${row.endLocal}` : ""}</td>
-                      <td className="w-6 py-0.5">{item ? itemIcon(doc, item) : ""}</td>
-                      <td className={`py-0.5 ${row.routeStop ? "pl-4" : ""}`}>
-                        <strong className="font-semibold">{row.title}</strong>
-                        {item && itemRouteLinks(doc, item).map(({ url, label }) => <RouteSiteLink key={url} url={url} label={label} className="ml-1.5" />)}
-                        {extra && <span className="text-zinc-600"> · {extra}</span>}
-                        {guide && (
-                          <div className="mt-0.5 mb-1 border-l-2 border-zinc-300 pl-2 text-xs text-zinc-700">
-                            <p>{guide.summary}</p>
-                            {guide.facts.length > 0 && (
-                              <ul className="ml-4 list-disc">
-                                {guide.facts.slice(0, 3).map((fact) => (
-                                  <li key={fact}>{fact}</li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+              <tbody>{rows.map((row) => itemRow(row))}</tbody>
             </table>
+            {others.map((other) => (
+              <div key={other.key} className="mt-1 break-inside-avoid border-l-4 border-dashed border-zinc-300 pl-2 group-data-[variants=chosen]:hidden">
+                <p className="text-xs font-semibold text-zinc-600">
+                  Inny wariant — {other.title}: {other.label}
+                  {other.current ? <span className="font-normal"> (zamiast „{other.current}”)</span> : null}
+                </p>
+                {other.replaces.length > 0 && <p className="text-xs text-zinc-500">Bez: {other.replaces.join(", ")}</p>}
+                {other.rows.length > 0 && (
+                  <table className="w-full border-collapse">
+                    <tbody>{other.rows.map((row) => itemRow(row, false))}</tbody>
+                  </table>
+                )}
+              </div>
+            ))}
           </section>
         );
       })}
 
       <footer className="border-t border-zinc-300 pt-2 text-xs text-zinc-500">
-        Godziny orientacyjne (scenariusz optymistyczny)
+        Godziny orientacyjne (scenariusz optymistyczny, warianty jak w widoku planu)
         {printed.size > 0 ? " · Opisy miejsc: streszczenia AI artykułów z Wikipedii i Wikivoyage (CC BY-SA 4.0) oraz stron podanych przy opisie" : ""} · Expedition Planner
       </footer>
-    </article>
+    </PrintVariants>
   );
 }
