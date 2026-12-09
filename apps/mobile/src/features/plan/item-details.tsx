@@ -45,6 +45,7 @@ import { ItemFactsCard } from '@/features/plan/item-facts';
 import { type PlanChoice, PlanPlace } from '@/features/plan/plan-place';
 import { PlacePin } from '@/features/plan/place-pin';
 import { ItemPhotos } from '@/features/trip/journal-view';
+import { PlaceMemoryCard } from '@/features/plan/place-memory-card';
 import { TrackCard } from '@/features/plan/track-card';
 import { TrackProfileCard } from '@/features/plan/track-profile';
 import { guideImageUri } from '@/features/plan/guide-images';
@@ -311,6 +312,7 @@ function Details({ trip, item, onBack, backLabel, onOpen, autoPlay, tripId, onli
         <TrackCard doc={doc} item={item} />
         <TrackProfileCard trip={trip} item={item} plan={plan} />
         {journal !== undefined && tripId !== undefined && <ItemPhotos trip={trip} tripId={tripId} itemRef={item.ref} userId={journal.userId} canEditAll={journal.canEditAll} onChanged={journal.onChanged} />}
+        {journal?.userId != null && <PlaceMemoryCard trip={trip} item={item} userId={journal.userId} />}
 
         {guide !== null && (
           <View style={styles.guide}>

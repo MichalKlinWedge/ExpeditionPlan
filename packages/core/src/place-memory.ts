@@ -1,6 +1,8 @@
+import { zonedToInstant } from './engine/time.ts';
 import { pluralForm } from './format.ts';
 import { plainName, SAME_NAME_M, type SharedPlace } from './place-list.ts';
 import { distanceM } from './polyline.ts';
+import type { TripDocument } from './schemas/trip-document.ts';
 
 /**
  * Pamięć miejsc między wyjazdami (strona „Wszystkie miejsca”): każdy uczestnik ocenia miejsce „warto / nie
@@ -98,6 +100,23 @@ export function placeVisitYears(place: Pick<SharedPlace, 'name' | 'at'>, visited
 
 /** Ocenić „warto / nie warto” można tylko miejsce, w którym już byliśmy (tak samo pilnuje baza w `set_place_memory`). */
 export const canRatePlace = (place: Pick<SharedPlace, 'name' | 'at'>, visited: readonly VisitedPlaceRow[]): boolean => visitsOf(place, visited).length > 0;
+
+/**
+ * Czy w tym wyjeździe minął już punkt planu w miejscu `placeRef` (albo przejazd do niego) — ta sama reguła co
+ * `my_visited_places` w bazie: punkt zaplanowany w dniu, data i godzina z planu (bez godziny: koniec dnia) przed
+ * `now`. Telefon bez sieci sprawdza tak, czy pokazać „warto / nie warto”; ostatnie słowo ma `set_place_memory`.
+ */
+export function visitedInTrip(doc: TripDocument, placeRef: string, now: number): boolean {
+  const days = new Map(doc.days.map((day) => [day.ref, day]));
+  return doc.items.some((item) => {
+    if (item.planStatus !== 'scheduled' || (item.placeRef !== placeRef && item.leg?.toPlaceRef !== placeRef)) return false;
+    const day = item.dayRef === undefined ? undefined : days.get(item.dayRef);
+    if (day === undefined) return false;
+    const start = item.time !== undefined && 'start' in item.time ? item.time.start : '23:59';
+    const tz = (item.time !== undefined && 'tz' in item.time ? item.time.tz : undefined) ?? day.tz;
+    return zonedToInstant(day.date, start, tz) <= now;
+  });
+}
 
 /** „byliśmy w 2025”, „byliśmy w 2023 i 2025”, „byliśmy w 2021, 2023 i 2025”. */
 export function visitLabel(years: readonly number[]): string | undefined {

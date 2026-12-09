@@ -6,6 +6,7 @@ import * as TaskManager from 'expo-task-manager';
 import { AppState } from 'react-native';
 
 import { uploadPhotos, waitingPhotos } from '@/features/trip/journal-photos';
+import { pendingMemories, sendPlaceMemories } from '@/features/trip/place-memory';
 import { refreshCurrentReminders, remindersEnabled, scheduleTripReminders } from '@/features/trip/reminders';
 import { archivedTrips, cachedTrips } from '@/features/trips/my-trips';
 import { localDb, remote } from '@/lib/local-db';
@@ -65,7 +66,7 @@ let running: Promise<void> | null = null;
 /** Jedna próba wysyłki; równoległe wywołania czekają na tę samą. */
 export function syncPending(): Promise<void> {
   running ??= (async () => {
-    if (pendingCount(localDb) === 0 && waitingPhotos() === 0) return;
+    if (pendingCount(localDb) === 0 && waitingPhotos() === 0 && pendingMemories().length === 0) return;
     if ((await supabase.auth.getSession()).data.session === null) return;
     const trips = pendingTrips();
     for (const tripId of trips) {
@@ -78,6 +79,8 @@ export function syncPending(): Promise<void> {
     // Zapisy bez wiersza w bazie telefonu (nie powinny się zdarzać) — sama wysyłka.
     if (trips.length === 0 && pendingCount(localDb) > 0) await flushOutbox(localDb, remote).catch(() => undefined);
     await uploadPhotos().catch(() => undefined);
+    // Oceny miejsc („warto / nie warto”) z kolejki — RPC poza outboxem, bo `place_memories` nie należy do wyjazdu.
+    await sendPlaceMemories().catch(() => undefined);
   })().finally(() => (running = null));
   return running;
 }

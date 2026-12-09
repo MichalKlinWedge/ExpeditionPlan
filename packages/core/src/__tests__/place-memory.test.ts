@@ -1,7 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import {
   canRatePlace,
+  TripDocument,
+  visitedInTrip,
+  zonedToInstant,
   memoriesOf,
   memorySummary,
   type PlaceMemoryRow,
@@ -119,5 +125,20 @@ describe('pamięć miejsc', () => {
     const memory = plannerMemory(shared, [], visited, 't3');
     expect(rememberedInPlan([{ name: 'Morskie oko', lat: 49.2, lng: 20.07 }, { name: 'Gubałówka' }], memory).map((each) => each.name)).toEqual(['Morskie Oko']);
     expect(rememberedInPlan([{ name: 'Morskie Oko', lat: 40, lng: 20 }], memory)).toEqual([]);
+  });
+});
+
+describe('wizyta w wyjeździe bez sieci', () => {
+  const maroko = TripDocument.parse(JSON.parse(readFileSync(fileURLToPath(new URL('../../../../fixtures/plans/maroko/plan.json', import.meta.url)), 'utf8')));
+  // Miejsce tylko jednego punktu — inny punkt w tym miejscu mógł minąć wcześniej.
+  const uses = (placeRef: string) => maroko.items.filter((each) => each.placeRef === placeRef || each.leg?.toPlaceRef === placeRef).length;
+  const item = maroko.items.find((each) => each.dayRef !== undefined && each.placeRef !== undefined && uses(each.placeRef) === 1 && each.planStatus === 'scheduled' && each.time !== undefined && 'start' in each.time)!;
+  const day = maroko.days.find((each) => each.ref === item.dayRef)!;
+  const start = zonedToInstant(day.date, (item.time as { start: string }).start, day.tz);
+
+  it('miejsce odwiedzone, gdy minęła data i godzina punktu z planu', () => {
+    expect(visitedInTrip(maroko, item.placeRef!, start - 60_000)).toBe(false);
+    expect(visitedInTrip(maroko, item.placeRef!, start + 60_000)).toBe(true);
+    expect(visitedInTrip(maroko, 'nie-ma-takiego', start + 60_000)).toBe(false);
   });
 });
