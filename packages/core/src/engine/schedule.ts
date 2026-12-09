@@ -29,8 +29,11 @@ export type ScheduleOptions = {
   delays?: { itemRef: string; minutes: number }[];
   /** Punkty wyłączone z wyliczeń (cięcia, „Pomiń”). */
   skipRefs?: string[];
-  /** „Zrobione” z terenu: punkt kończy się w tej chwili (UTC ms), reszta dnia liczy się od niej. */
-  done?: { itemRef: string; at: number }[];
+  /**
+   * „Zrobione” z terenu: punkt kończy się w tej chwili (UTC ms), reszta dnia liczy się od niej.
+   * `asPlanned` = samo odhaczenie na liście (punkt już minął albo dopiero będzie): godziny bez zmian.
+   */
+  done?: { itemRef: string; at: number; asPlanned?: true }[];
   /**
    * „Z puli w pobliżu”: punkt z puli wstawiony w terenie do dnia — po `afterRef`, bez niego na koniec;
    * `at` (chwila wstawienia) = „nie wcześniej niż”, żeby punkt nie wypadł w przeszłości.
@@ -270,7 +273,8 @@ export function scheduleDay(doc: Doc, dayRef: string, options: ScheduleOptions =
 
   const delays = new Map<string, number>();
   for (const delay of options.delays ?? []) delays.set(delay.itemRef, (delays.get(delay.itemRef) ?? 0) + delay.minutes);
-  const doneAt = new Map((options.done ?? []).map((each) => [each.itemRef, each.at]));
+  const doneAt = new Map((options.done ?? []).filter((each) => each.asPlanned !== true).map((each) => [each.itemRef, each.at]));
+  const doneRefs = new Set((options.done ?? []).map((each) => each.itemRef));
 
   const legsFrom = new Map(doc.legs.map((leg) => [`${leg.fromRef}>${leg.toRef}`, leg]));
   const places = new Map(doc.places.map((place) => [place.ref, place]));
@@ -388,7 +392,7 @@ export function scheduleDay(doc: Doc, dayRef: string, options: ScheduleOptions =
       durationMin,
     };
     if (stated !== undefined) scheduled.statedLocal = local(stated).time;
-    if (finished !== undefined) scheduled.done = true;
+    if (doneRefs.has(item.ref)) scheduled.done = true;
     if (stops.length > 0) scheduled.routeStopsMin = stopsMin;
     if (parent !== undefined) scheduled.child = true;
     result.push(scheduled);
@@ -414,7 +418,7 @@ export function scheduleDay(doc: Doc, dayRef: string, options: ScheduleOptions =
         routeStop: true,
         child: true,
       };
-      if (doneAt.has(stop.ref)) entry.done = true;
+      if (doneRefs.has(stop.ref)) entry.done = true;
       result.push(entry);
     });
 

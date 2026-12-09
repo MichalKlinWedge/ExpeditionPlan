@@ -46,7 +46,8 @@ export function cachedTrip(db: LocalDb, tripId: string): CachedTrip | null {
 export type DayEvent =
   | { kind: 'delay'; minutes: number }
   | { kind: 'skip' }
-  | { kind: 'done'; undo?: boolean }
+  /** `asPlanned` — odhaczenie na liście punktów: godziny dnia bez zmian (zwykłe „Zrobione” kończy punkt teraz). */
+  | { kind: 'done'; undo?: boolean; asPlanned?: boolean }
   /** „Z puli w pobliżu”: `itemRef` to punkt z puli, wstawiany po `afterRef` (bez — na koniec dnia). */
   | { kind: 'pull_from_pool'; afterRef?: string; undo?: boolean };
 
@@ -73,7 +74,9 @@ export function recordDayEvent(db: LocalDb, tripId: string, cached: CachedTrip, 
           : { dayRef, ...(event.afterRef ? { afterRef: event.afterRef } : {}) }
         : event.kind === 'done' && event.undo === true
           ? { undo: true }
-          : {},
+          : event.kind === 'done' && event.asPlanned === true
+            ? { asPlanned: true }
+            : {},
   });
 }
 

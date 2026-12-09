@@ -1,11 +1,11 @@
-import { dayMap, type DayMap as DayMapData, type DaySchedule, type MapPin, type PlanItem, type TripDocument } from '@expeditionplan/core';
+import { dayMap, type DayMap as DayMapData, type DaySchedule, type MapPin, type PlanItem, type TripDocument, withoutDone } from '@expeditionplan/core';
 import { Camera, type CameraRef, Map as MapView, UserLocation } from '@maplibre/maplibre-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
-import { DayLines, hasTransit, PinCard, PinMarkers, TransitToggle, withoutTransit } from '@/features/map/map-parts';
+import { DayLines, hasTransit, MapToggle, MapToggles, PinCard, PinMarkers, withoutTransit } from '@/features/map/map-parts';
 import { useMapStyle } from '@/features/map/map-style';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -46,27 +46,40 @@ type Props = {
   extras?: MapPin[];
   /** „Szczegóły” w karcie gwiazdki: klucz `extra:<id>`. */
   onExtra?: (ref: string) => void;
+  /**
+   * Palec na mapie (`true`) i po podniesieniu wszystkich (`false`). Plan wyłącza wtedy „pociągnij,
+   * żeby odświeżyć”: SwipeRefreshLayout nie słucha `requestDisallowInterceptTouchEvent` mapy i przy
+   * planie przewiniętym na górę zabierał ruch dwóch palców — zoom nie działał.
+   */
+  onTouching?: (touching: boolean) => void;
 };
 
-export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, variantsKey, guides, onGuide, extras = [], onExtra }: Props) {
+export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, variantsKey, guides, onGuide, extras = [], onExtra, onTouching }: Props) {
   const theme = useTheme();
   const mapStyle = useMapStyle();
   const camera = useRef<CameraRef>(null);
   const [showTransit, setShowTransit] = useState(false);
+  // Odhaczone w terenie („Zrobione”) — domyślnie znikają z mapy, przełącznik pokazuje je z powrotem.
+  const [hideDone, setHideDone] = useState(true);
+  const doneRefs = new Set(schedule.items.filter((item) => item.done).map((item) => item.ref));
   const transit = hasTransit(full);
   // Punkt wybrany na liście bywa dojazdem: wtedy dojazd widać mimo wyłączonego przełącznika.
   const transitChosen = full.pins.some((each) => each.placeRef === selected && each.transit);
   // Dzień złożony z samego dojazdu — pokazujemy go mimo wyłączonego przełącznika.
   const shown = showTransit || transitChosen || full.pins.every((pin) => pin.transit);
-  const dayView = withoutTransit(full, shown);
-  const view = extras.length === 0 || dayView.pins.length === 0 ? dayView : { ...dayView, pins: [...dayView.pins, ...extras] };
+  const dayView = withoutTransit(hideDone ? withoutDone(full, doneRefs) : full, shown);
+  const view = extras.length === 0 ? dayView : { ...dayView, pins: [...dayView.pins, ...extras] };
   const times = new Map(schedule.items.map((item) => [item.ref, item.startLocal]));
 
   useEffect(() => {
     if (focus !== null) camera.current?.flyTo({ center: [focus.lng, focus.lat], duration: 500 });
   }, [focus]);
 
-  if (view.pins.length === 0) {
+  // Widok startowy z całego dnia, także z tym, co zrobione: odhaczenie punktu nie przestawia mapy,
+  // a gdy wszystko zrobione i ukryte, mapa zostaje (z przełącznikiem).
+  const whole = withoutTransit(full, shown).pins;
+  const framed = extras.length === 0 || whole.length === 0 ? whole : [...whole, ...extras];
+  if (framed.length === 0) {
     return (
       <ThemedText type="small" themeColor="textSecondary">
         Żaden punkt tego dnia nie ma miejsca ze współrzędnymi — mapy dnia nie będzie.
@@ -74,17 +87,21 @@ export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, vari
     );
   }
 
-  const lngs = view.pins.map((pin) => pin.lng);
-  const lats = view.pins.map((pin) => pin.lat);
+  const lngs = framed.map((pin) => pin.lng);
+  const lats = framed.map((pin) => pin.lat);
   const start =
-    view.pins.length === 1
+    lngs.length === 1
       ? { center: [lngs[0]!, lats[0]!] as [number, number], zoom: 14 }
       : { bounds: [Math.min(...lngs), Math.min(...lats), Math.max(...lngs), Math.max(...lats)] as [number, number, number, number], padding: { top: 40, right: 40, bottom: 40, left: 40 } };
   const pin = view.pins.find((each) => each.placeRef === selected) ?? null;
 
   return (
     <View style={styles.wrap}>
-      <View style={[styles.square, { borderColor: theme.backgroundSelected }]}>
+      <View
+        style={[styles.square, { borderColor: theme.backgroundSelected }]}
+        onTouchStart={() => onTouching?.(true)}
+        onTouchEnd={(event) => event.nativeEvent.touches.length === 0 && onTouching?.(false)}
+        onTouchCancel={() => onTouching?.(false)}>
         {/* Nowy dzień albo przełączony dojazd = nowa mapa z widokiem dopasowanym do pinezek. */}
         {/* Jawne `dragPan`: tylko wtedy mapa na Androidzie zabiera dotyk przewijaniu strony. Bez tego strona łapie ruch w pionie. */}
         <MapView key={`${dayRef}:${variantsKey}:${shown}`} mapStyle={mapStyle} androidView="surface" dragPan onPress={() => onSelect(null)}>
@@ -93,14 +110,20 @@ export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, vari
           <DayLines lines={view.lines} id="plan-day" />
           <PinMarkers pins={view.pins} selected={selected} onSelect={onSelect} guided={guides === undefined ? undefined : new Set(guides.keys())} />
         </MapView>
-        {transit && (
-          <TransitToggle
-            value={showTransit || transitChosen}
-            onChange={(value) => {
-              setShowTransit(value);
-              if (!value && transitChosen) onSelect(null);
-            }}
-          />
+        {(transit || doneRefs.size > 0) && (
+          <MapToggles>
+            {transit && (
+              <MapToggle
+                label="✈ Dojazd i powrót"
+                value={showTransit || transitChosen}
+                onChange={(value) => {
+                  setShowTransit(value);
+                  if (!value && transitChosen) onSelect(null);
+                }}
+              />
+            )}
+            {doneRefs.size > 0 && <MapToggle label={`✓ Ukryj zrobione (${doneRefs.size})`} value={hideDone} onChange={setHideDone} />}
+          </MapToggles>
         )}
       </View>
       {pin ? (

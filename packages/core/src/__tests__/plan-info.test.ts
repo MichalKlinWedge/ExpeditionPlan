@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { dayLodging, dayMap, LODGING_STOP, isTransit, formatMinutes, legLabel, mapCoverage, missingOnMap, planLegLine, walkDistanceLabel } from '../plan-info.ts';
+import { dayLodging, dayMap, LODGING_STOP, withoutDone, isTransit, formatMinutes, legLabel, mapCoverage, missingOnMap, planLegLine, walkDistanceLabel } from '../plan-info.ts';
 import { encodePolyline, type LngLat } from '../polyline.ts';
 import { DocItem, TripDocument } from '../schemas/trip-document.ts';
 
@@ -177,6 +177,22 @@ describe('mapa dnia', () => {
     const routed = dayMap(withRoute(road), d2);
     expect(routed.straightLegs?.['d2-do-bahii']).toBeUndefined();
     expect(routed.lines.find((line) => line.refs?.includes('d2-do-bahii'))?.routed).toBe(true);
+  });
+
+  it('bez zrobionych: znikają ich pinezki, trasy i odcinki prostej między nimi; numery i nocleg zostają', () => {
+    const [medersa, bahia] = [at('p-medersa'), at('p-bahia')];
+    const road: LngLat[] = [medersa, [medersa[0] + 0.002, medersa[1] - 0.004], bahia];
+    const map = dayMap(withRoute(road), d2, { baseRef: 'p-riad' });
+    expect(withoutDone(map, new Set())).toBe(map);
+    const view = withoutDone(map, new Set(['d2-wyjscie', 'd2-medersa', 'd2-do-bahii']));
+    // Riad to też nocleg — zostaje; Medersa (2·3) zrobiona w całości — znika razem z trasą do Bahii.
+    expect(view.pins.map((pin) => pin.placeRef)).toEqual(['p-riad', 'p-bahia', 'p-jemaa']);
+    expect(view.lines.some((line) => line.refs?.includes('d2-do-bahii'))).toBe(false);
+    // Riad → Medersa zostaje (riad nie znika), dalej od Bahii po kolei.
+    expect(view.lines.map((line) => line.coordinates)).toEqual([[at('p-riad'), medersa], [bahia, at('p-jemaa'), at('p-riad')]]);
+    expect(view.numbers).toEqual(map.numbers);
+    // Pinezka z częścią numerów zrobionych zostaje.
+    expect(withoutDone(map, new Set(['d2-medersa'])).pins.some((pin) => pin.placeRef === 'p-medersa')).toBe(true);
   });
 
   describe('ślad GPX zamiast linii prostej', () => {

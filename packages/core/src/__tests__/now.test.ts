@@ -57,4 +57,10 @@ describe('teraz / następny', () => {
     const ahead = scheduleDay(doc, day.ref, { done: [{ itemRef: lasting.ref, at: lasting.start - 60 * 60_000 }] });
     expect(ahead.items[index]).toMatchObject({ durationMin: 0, done: true });
   });
+
+  it('odhaczenie na liście (`asPlanned`) tylko oznacza punkt — godziny dnia bez zmian', () => {
+    const marked = scheduleDay(doc, day.ref, { done: [{ itemRef: lasting.ref, at: lasting.end + 3 * 60 * 60_000, asPlanned: true }] });
+    expect(marked.items.map(({ start, end }) => [start, end])).toEqual(schedule.items.map(({ start, end }) => [start, end]));
+    expect(marked.items.find((each) => each.ref === lasting.ref)?.done).toBe(true);
+  });
 });

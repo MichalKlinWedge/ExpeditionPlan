@@ -397,6 +397,50 @@ export function dayMap(doc: Doc, refs: readonly string[], options: { baseRef?: s
 }
 
 /**
+ * Mapa dnia bez tego, co odhaczone w terenie („Zrobione”, `done` = refy punktów): pinezka znika,
+ * gdy zrobione są wszystkie jej numery (nocleg i pinezki bez numeru zostają), przejazd i ślad —
+ * gdy zrobione są wszystkie ich punkty, a odcinek prostej — gdy oba jego końce zniknęły. Numery
+ * zostają te same, co na liście punktów; odcinek od ostatniego zrobionego do następnego zostaje.
+ */
+export function withoutDone(map: DayMap, done: ReadonlySet<string>): DayMap {
+  if (done.size === 0) return map;
+  const key = (point: LngLat) => `${point[0]},${point[1]}`;
+  const gone = new Set<string>();
+  const pins = map.pins.filter((pin) => {
+    const hide = !pin.base && pin.stops.length > 0 && pin.stops.every((stop) => done.has(stop.ref));
+    if (hide) gone.add(key([pin.lng, pin.lat]));
+    return !hide;
+  });
+  const kept = map.lines.filter((line) => {
+    if (line.refs === undefined || !line.refs.every((ref) => done.has(ref))) return true;
+    gone.add(key(line.coordinates[0]!));
+    gone.add(key(line.coordinates.at(-1)!));
+    return false;
+  });
+  const lines: MapLine[] = [];
+  for (const line of kept) {
+    if (line.refs !== undefined) {
+      lines.push(line);
+      continue;
+    }
+    let run: LngLat[] = [];
+    const flush = () => {
+      if (run.length > 1) lines.push({ ...line, coordinates: run });
+      run = [];
+    };
+    line.coordinates.slice(1).forEach((point, index) => {
+      const from = line.coordinates[index]!;
+      if (gone.has(key(from)) && gone.has(key(point))) return flush();
+      if (run.length === 0) run.push(from);
+      run.push(point);
+    });
+    flush();
+  }
+  const straight = map.straightLegs === undefined ? undefined : Object.fromEntries(Object.entries(map.straightLegs).filter(([ref]) => !done.has(ref)));
+  return { ...map, pins, lines, ...(straight === undefined ? {} : { straightLegs: straight }) };
+}
+
+/**
  * Linia trasy przejazdu, jeśli pasuje do planu: początek przy miejscu, z którego się wyjeżdża,
  * koniec przy celu albo przy następnym punkcie. Inaczej `null` — trasa jest z innej kolejności.
  */

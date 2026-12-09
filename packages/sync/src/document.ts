@@ -421,7 +421,8 @@ export function rowsFromDocument(input: TripDocumentInput | Doc, tripId: string,
 
 /**
  * Zdarzenia dnia → wejście silnika: opóźnienia, pominięcia, „Zrobione”, wybory wariantów.
- * Zdarzenia są tylko dopisywane, więc cofnięcie „Zrobione” to kolejne `done` z `payload.undo`.
+ * Zdarzenia są tylko dopisywane, więc cofnięcie „Zrobione” to kolejne `done` z `payload.undo`;
+ * `payload.asPlanned` = odhaczenie na liście bez zmiany godzin.
  */
 export function scheduleInputs(events: ServerRow[], items: ServerRow[]): Required<Pick<ScheduleOptions, 'delays' | 'skipRefs' | 'activeVariants' | 'done' | 'pulled'>> {
   const refById = new Map(items.map((item) => [item.id, item.ref as string]));
@@ -432,14 +433,14 @@ export function scheduleInputs(events: ServerRow[], items: ServerRow[]): Require
     delays: [] as { itemRef: string; minutes: number }[],
     skipRefs: [] as string[],
     activeVariants: {} as Record<string, string>,
-    done: [] as { itemRef: string; at: number }[],
+    done: [] as { itemRef: string; at: number; asPlanned?: true }[],
     pulled: [] as { itemRef: string; dayRef: string; afterRef?: string; at: number }[],
   };
-  const done = new Map<string, number>();
+  const done = new Map<string, { itemRef: string; at: number; asPlanned?: true }>();
   const pulled = new Map<string, { itemRef: string; dayRef: string; afterRef?: string; at: number }>();
   for (const event of ordered) {
     const itemRef = refById.get(event.item_id as string);
-    const payload = (event.payload ?? {}) as { groupRef?: string; variantRef?: string; undo?: boolean; dayRef?: string; afterRef?: string };
+    const payload = (event.payload ?? {}) as { groupRef?: string; variantRef?: string; undo?: boolean; dayRef?: string; afterRef?: string; asPlanned?: boolean };
     if (event.kind === 'delay' && itemRef !== undefined) inputs.delays.push({ itemRef, minutes: event.minutes as number });
     if (event.kind === 'skip' && itemRef !== undefined) inputs.skipRefs.push(itemRef);
     if (event.kind === 'pull_from_pool' && itemRef !== undefined) {
@@ -448,13 +449,13 @@ export function scheduleInputs(events: ServerRow[], items: ServerRow[]): Require
     }
     if (event.kind === 'done' && itemRef !== undefined) {
       if (payload.undo === true) done.delete(itemRef);
-      else done.set(itemRef, Date.parse(event.occurred_at as string));
+      else done.set(itemRef, { itemRef, at: Date.parse(event.occurred_at as string), ...(payload.asPlanned === true ? { asPlanned: true as const } : {}) });
     }
     if (event.kind === 'choose_variant' && payload.groupRef && payload.variantRef) {
       inputs.activeVariants[payload.groupRef] = payload.variantRef;
     }
   }
-  inputs.done = [...done].map(([itemRef, at]) => ({ itemRef, at }));
+  inputs.done = [...done.values()];
   inputs.pulled = [...pulled.values()];
   return inputs;
 }

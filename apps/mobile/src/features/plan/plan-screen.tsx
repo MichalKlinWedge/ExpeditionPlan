@@ -160,6 +160,8 @@ export function Plan({ tripId, signedIn, canAct, canAddExpense, userId, onClose,
   const tabScroll = useRef<ScrollViewInstance>(null);
   // Przeciąganie wpisu w Dzienniku — przewijanie zakładki stoi, żeby nie zabrało gestu.
   const [journalDrag, setJournalDrag] = useState(false);
+  // Palec na mapie dnia — „pociągnij, żeby odświeżyć” stoi, inaczej zabiera zoom dwoma palcami.
+  const [mapTouch, setMapTouch] = useState(false);
   const [toContacts, setToContacts] = useState(false);
   const showContacts = () => {
     setMode('info');
@@ -583,7 +585,7 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
           <ScrollView
             ref={scroll}
             contentContainerStyle={[styles.content, { paddingBottom: bottomInset + Spacing.three }]}
-            refreshControl={signedIn ? <RefreshControl refreshing={pulling} onRefresh={pullRefresh} /> : undefined}>
+            refreshControl={signedIn ? <RefreshControl refreshing={pulling} onRefresh={pullRefresh} enabled={!mapTouch} /> : undefined}>
             {showPool && trip !== null && (
               <PoolView
                 trip={trip}
@@ -624,6 +626,19 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
                     setDetail(item);
                   }}
                   guided={trip === null ? undefined : new Set(trip.state.doc.items.filter((each) => itemGuide(trip, each) !== null).map((each) => each.ref))}
+                  onMapTouch={setMapTouch}
+                  // Dzień trwa: punkty odhacza się na liście. Trwający kończy się teraz (jak „✓ Zrobione”
+                  // w karcie „Teraz”), a miniony, przyszły i postój w trasie — tylko znak, bez zmiany godzin.
+                  onCheck={
+                    signedIn && canAct && instantToZoned(now, day.tz).date === day.date
+                      ? (item) =>
+                          record(
+                            day.ref,
+                            item.ref,
+                            item.done ? { kind: 'done', undo: true } : { kind: 'done', ...(!item.routeStop && item.start <= Date.now() && Date.now() < item.end ? {} : { asPlanned: true }) },
+                          )
+                      : undefined
+                  }
                   top={
                     instantToZoned(now, day.tz).date === day.date
                       ? (schedule) => (
@@ -740,6 +755,10 @@ type DayProps = {
   /** Miejsce z opisem (atrakcja „po drodze” z miejscem) i otwarcie jej szczegółów. */
   placeGuided?: (placeRef: string) => boolean;
   onExtraDetails?: (item: PlanItem) => void;
+  /** Palec na mapie dnia i po jego podniesieniu (`DayMap.onTouching`). */
+  onMapTouch?: (touching: boolean) => void;
+  /** Dzień trwa, a użytkownik może zapisywać zdarzenia: pole do odhaczenia przy każdym punkcie. */
+  onCheck?: (item: DaySchedule['items'][number]) => void;
 };
 
 /** Miejsce punktu (tylko ten punkt) albo końce przejazdu; nowe nazwy tworzą miejsca bez współrzędnych. */
@@ -789,7 +808,7 @@ function StopNumber({ n, pin, chosen, onPress }: { n: number; pin: MapPin | unde
   );
 }
 
-function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails }: DayProps) {
+function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions, weather, weatherAt, onOpen, onShowMap, onBooking, guided, guides, onGuide, placeGuided: hasGuide, onExtraDetails, onMapTouch, onCheck }: DayProps) {
   const theme = useTheme();
   const { doc, inputs } = state;
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null);
@@ -911,7 +930,7 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
       {/* Mapa dnia nad punktami planu: numer pinezki przewija w dół do punktu, karta punktu — z powrotem do mapy. */}
       {schedule && (
         <View onLayout={(event) => (mapTop.current = event.nativeEvent.layout.y)}>
-          <DayMap dayRef={dayRef} schedule={schedule} full={map} selected={mapPlace} onSelect={showInPlan} focus={mapFocus} variantsKey={[...active].sort().join()} guides={guides} onGuide={onGuide} extras={extraPins(doc, dayRef, NOTABLE_EXTRAS)} onExtra={(ref) => showExtra(ref.replace(/^extra:/, ''))} />
+          <DayMap dayRef={dayRef} schedule={schedule} full={map} selected={mapPlace} onSelect={showInPlan} focus={mapFocus} variantsKey={[...active].sort().join()} guides={guides} onGuide={onGuide} extras={extraPins(doc, dayRef, NOTABLE_EXTRAS)} onExtra={(ref) => showExtra(ref.replace(/^extra:/, ''))} onTouching={onMapTouch} />
         </View>
       )}
 
@@ -929,11 +948,22 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
           <ThemedView
             onLayout={(event) => cardTops.current.set(item.ref, event.nativeEvent.layout.y)}
             type="backgroundElement"
-            style={[styles.item, { borderColor: theme.backgroundSelected, borderLeftColor: KIND_COLOR[item.kind] ?? theme.textSecondary }, item.child && styles.child]}>
+            style={[styles.item, { borderColor: theme.backgroundSelected, borderLeftColor: KIND_COLOR[item.kind] ?? theme.textSecondary }, item.child && styles.child, item.done && styles.itemDone]}>
             {/* Karta prowadzi na mapę, a nazwa — do szczegółów. */}
             <Pressable accessible={false} disabled={!pinOf.has(item.ref)} onPress={() => showOnMap(item.ref)} style={styles.itemBody}>
               {/* Godziny, a w prawym górnym rogu — rezerwacja punktu. */}
               <View style={styles.timeRow}>
+                {onCheck && (
+                  <Pressable
+                    onPress={() => onCheck(item)}
+                    hitSlop={6}
+                    style={styles.check}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: item.done === true }}
+                    accessibilityLabel={`${item.done ? 'Cofnij odhaczenie' : 'Zrobione'}: ${item.title}`}>
+                    <ThemedText style={styles.checkMark}>{item.done ? '☑' : '☐'}</ThemedText>
+                  </Pressable>
+                )}
                 <ThemedText style={[styles.time, styles.timeText, { color: theme.text }]}>
                   {item.routeStop ? routeStopTime(item.durationMin) : `${item.startLocal}–${item.endLocal}${item.endDate !== day.date ? ' +1' : ''}`}
                   {item.done ? '  ✓ zrobione' : ''}
@@ -1234,6 +1264,10 @@ const styles = StyleSheet.create({
   time: { fontSize: 15, lineHeight: 20, fontWeight: 800, fontVariant: ['tabular-nums'] },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   timeText: { flex: 1 },
+  // Pole do odhaczenia w trwającym dniu — duże (44 px), jak przy zadaniach; zrobiony punkt przygaszony.
+  check: { width: 44, height: 44, marginVertical: -Spacing.two, marginLeft: -Spacing.two, alignItems: 'center', justifyContent: 'center' },
+  checkMark: { fontSize: 26, lineHeight: 30 },
+  itemDone: { opacity: 0.6 },
   itemTitle: { fontSize: 16, lineHeight: 22 },
   itemBody: { gap: 2 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.two },

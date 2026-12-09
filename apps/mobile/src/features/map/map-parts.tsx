@@ -1,6 +1,7 @@
 import type { MapLine, MapPin } from '@expeditionplan/core';
 import { GeoJSONSource, Layer, Marker } from '@maplibre/maplibre-react-native';
-import { Pressable, StyleSheet, View } from 'react-native';
+import type { ReactNode } from 'react';
+import { Pressable, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { Button } from '@/components/button';
 import { ThemedText } from '@/components/themed-text';
@@ -24,6 +25,11 @@ export const hasTransit = (view: { pins: MapPin[]; lines: MapLine[] }) => view.p
 
 /** Przełącznik „✈ Dojazd i powrót” w rogu mapy. */
 export function TransitToggle({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) {
+  return <MapToggle label="✈ Dojazd i powrót" value={value} onChange={onChange} style={styles.transit} />;
+}
+
+/** Przełącznik nad mapą (pigułka, włączony = kolor akcentu); kilka naraz w `MapToggles`. */
+export function MapToggle({ label, value, onChange, style }: { label: string; value: boolean; onChange: (value: boolean) => void; style?: StyleProp<ViewStyle> }) {
   const theme = useTheme();
   return (
     <Pressable
@@ -31,12 +37,17 @@ export function TransitToggle({ value, onChange }: { value: boolean; onChange: (
       hitSlop={6}
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
-      style={[styles.transit, value ? { backgroundColor: theme.accent } : { backgroundColor: theme.backgroundElement, borderColor: theme.backgroundSelected, borderWidth: 1 }]}>
+      style={[styles.toggle, value ? { backgroundColor: theme.accent } : { backgroundColor: theme.backgroundElement, borderColor: theme.backgroundSelected, borderWidth: 1 }, style]}>
       <ThemedText type="smallBold" style={{ color: value ? theme.onPrimary : theme.text }}>
-        ✈ Dojazd i powrót
+        {label}
       </ThemedText>
     </Pressable>
   );
+}
+
+/** Przełączniki jeden pod drugim w lewym górnym rogu mapy. */
+export function MapToggles({ children }: { children: ReactNode }) {
+  return <View style={styles.toggles}>{children}</View>;
 }
 
 /** Trasy przejazdów (ORS) — linia ciągła; odcinki bez trasy — przerywana prosta. Dzieci `<Map>`. */
@@ -135,7 +146,9 @@ export function PinCard({ pin, times, onClose, small = false, guide, pool, onExt
 }
 
 const styles = StyleSheet.create({
-  transit: { position: 'absolute', left: Spacing.two, top: Spacing.two, borderRadius: 999, paddingHorizontal: Spacing.three, paddingVertical: 6, elevation: 3 },
+  toggle: { borderRadius: 999, paddingHorizontal: Spacing.three, paddingVertical: 6, elevation: 3 },
+  transit: { position: 'absolute', left: Spacing.two, top: Spacing.two },
+  toggles: { position: 'absolute', left: Spacing.two, top: Spacing.two, alignItems: 'flex-start', gap: Spacing.two },
   pin: { minWidth: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, elevation: 3 },
   pinWide: { paddingHorizontal: 8 },
   poolPin: { minWidth: 24, height: 24, borderRadius: 12, opacity: 0.9 },
