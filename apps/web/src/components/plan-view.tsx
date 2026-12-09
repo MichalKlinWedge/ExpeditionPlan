@@ -1,6 +1,6 @@
 "use client";
 
-import { activeVariants as resolveVariants, addItem, addItemAtPin, addPoolItem, bookingDetails, extraPins, itemExtras, dayChip, dayItems, dayLabel, dayLodging, dayMap, dayGaps, type DaySchedule, daySunMarks, type DayWeather, documentProblem as problem, dropItem, endPoints, type EndPointWeather, fetchEndPointWeather, fetchWeather, fieldLog, type FieldLog, flightLine, flightOf, formatMinutes, hasFieldLog, hasScenarios, instantToZoned, isTransit, ITEM_KIND, itemIcon, type KindChoice, kindChoices, kindPatch, planLegLine, linkTicket, localToday, LODGING_STOP, mapCoverage, missingOnMap, movePlace, moveToDay, moveWithinDay, type PlanEdit as Edit, type PlanItem as Item, proposeCuts, removeItemClosingGap, routeStopsLabel, routeStopTarget, routeStopTime, type Scenario, scheduleDay, setRouteStop, SLACK_LABEL, ticketBookings, ticketChoices, transitLines, type TripDocument, unlinkTicket, updateItem, type VaultDocument, WEATHER_ATTRIBUTION, weatherAlerts, weatherIcon, weatherLine, weatherPoints, weatherVariantHint, PLACE_VERDICT, type PlaceMemorySummary, plural, verdictLabel, itemMemos, lodgingMemoTarget, memosFor, type PlanMemo } from "@expeditionplan/core";
+import { activeVariants as resolveVariants, addItem, addItemAtPin, addPoolItem, bookingDetails, extraPins, itemExtras, dayChip, dayItems, dayLabel, dayLodging, dayMap, dayGaps, type DaySchedule, daySunMarks, type DayWeather, documentProblem as problem, dropItem, endPoints, type EndPointWeather, fetchEndPointWeather, fetchWeather, fieldLog, type FieldLog, flightLine, flightOf, formatMinutes, hasFieldLog, hasScenarios, instantToZoned, isTransit, ITEM_KIND, itemIcon, type KindChoice, kindChoices, kindPatch, planLegLine, linkTicket, localToday, LODGING_STOP, mapCoverage, missingOnMap, movePlace, moveToDay, moveWithinDay, type PlanEdit as Edit, type PlanItem as Item, proposeCuts, removeItemClosingGap, routeStopsLabel, routeStopTarget, routeStopTime, type Scenario, scheduleDay, setRouteStop, SLACK_LABEL, ticketBookings, ticketChoices, transitLines, type TripDocument, unlinkTicket, updateItem, type VaultDocument, WEATHER_ATTRIBUTION, weatherAlerts, weatherIcon, weatherLine, weatherPoints, weatherVariantHint, withoutDone, PLACE_VERDICT, type PlaceMemorySummary, plural, verdictLabel, itemMemos, lodgingMemoTarget, memosFor, type PlanMemo } from "@expeditionplan/core";
 import { savePlanEdit, saveRulesEdit, type TripState, uuidv7 } from "@expeditionplan/sync";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -183,6 +183,8 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
   const poolShown = poolGroups(doc, pool, guidedRefs, poolQuery);
   const mapDay = showPool ? undefined : (doc.days.find((day) => day.ref === mapDayRef) ?? doc.days[0]);
   const [selected, setSelected] = useState<string | null>(null);
+  // Odhaczone w terenie domyślnie znikają z mapy dnia, jak na telefonie.
+  const [hideDone, setHideDone] = useState(true);
   const [drag, setDrag] = useState<{ ref: string; over: DropTarget | null } | null>(null);
   /** Własna pinezka: tryb wskazywania na mapie — miejsce nowego punktu albo pinezka dla miejsca bez współrzędnych (`place`). */
   const [pick, setPick] = useState<{ at: LatLng | null; place?: { ref: string; name: string } } | null>(null);
@@ -193,14 +195,19 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
 
   // Kolejność na mapie = kolejność z silnika (warianty, pominięcia); przed hydratacją — z klucza.
   let mapRefs: string[] = [];
+  // Punkty odhaczone w terenie („Zrobione” na telefonie) — przełącznik pod mapą je chowa, numery zostają.
+  let doneRefs = new Set<string>();
   if (mapDay !== undefined) {
     try {
-      mapRefs = hydrated ? scheduleDay(doc, mapDay.ref, options).items.map((item) => item.ref) : dayItems(doc, mapDay.ref).map((item) => item.ref);
+      const items = hydrated ? scheduleDay(doc, mapDay.ref, options).items : null;
+      mapRefs = items === null ? dayItems(doc, mapDay.ref).map((item) => item.ref) : items.map((item) => item.ref);
+      doneRefs = new Set((items ?? []).filter((item) => item.done).map((item) => item.ref));
     } catch {
       mapRefs = dayItems(doc, mapDay.ref).map((item) => item.ref);
     }
   }
-  const dayOnly = dayMap(doc, mapRefs, { baseRef: mapDay ? dayLodging(doc, mapDay.ref)?.placeRef : undefined, pool: true });
+  const fullDay = dayMap(doc, mapRefs, { baseRef: mapDay ? dayLodging(doc, mapDay.ref)?.placeRef : undefined, pool: true });
+  const dayOnly = hideDone ? withoutDone(fullDay, doneRefs) : fullDay;
   // Atrakcje „po drodze i w pobliżu” dnia: gwiazdki bez numerów.
   const extraFilter = useExtraFilter();
   const map = mapDay === undefined ? dayOnly : { ...dayOnly, pins: [...dayOnly.pins, ...extraPins(doc, mapDay.ref, extraFilter)] };
@@ -404,6 +411,11 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
                   : null
               }
             />
+            {doneRefs.size > 0 && (
+              <button type="button" onClick={() => setHideDone((value) => !value)} aria-pressed={hideDone} title={hideDone ? "Pokaż na mapie punkty i trasy odhaczone w terenie" : "Schowaj z mapy punkty i trasy odhaczone w terenie (numery zostają)"} className="toggle-chip self-start text-sm">
+                ✓ Ukryj zrobione ({doneRefs.size})
+              </button>
+            )}
             {pick?.place && (
               <div className="flex flex-col gap-2 rounded-lg border border-signal/60 p-2 text-sm">
                 <p className="text-xs text-zinc-500">Kliknij mapę tam, gdzie jest „{pick.place.name}” — potem pinezkę można przeciągnąć.</p>
