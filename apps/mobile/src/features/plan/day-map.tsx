@@ -1,4 +1,4 @@
-import { dayMap, type DayMap as DayMapData, type DaySchedule, type MapPin, type PlanItem, type TripDocument, withoutDone } from '@expeditionplan/core';
+import { dayMap, type DayMap as DayMapData, type DaySchedule, type EndPointWeather, type MapPin, type PlanItem, type TripDocument, withoutDone } from '@expeditionplan/core';
 import { Camera, type CameraRef, Map as MapView, UserLocation } from '@maplibre/maplibre-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -7,6 +7,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { DayLines, hasTransit, MapToggle, MapToggles, PinCard, PinMarkers, withoutTransit } from '@/features/map/map-parts';
 import { useMapStyle } from '@/features/map/map-style';
+import { EndPointLine } from '@/features/plan/end-weather';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
@@ -52,9 +53,11 @@ type Props = {
    * planie przewiniętym na górę zabierał ruch dwóch palców — zoom nie działał.
    */
   onTouching?: (touching: boolean) => void;
+  /** Prognoza w celach przejazdów (po `ref` punktu) — w karcie pinezki celu, pod przejazdem. */
+  endWeather?: Record<string, EndPointWeather>;
 };
 
-export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, variantsKey, guides, onGuide, extras = [], onExtra, onTouching }: Props) {
+export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, variantsKey, guides, onGuide, extras = [], onExtra, onTouching, endWeather }: Props) {
   const theme = useTheme();
   const mapStyle = useMapStyle();
   const camera = useRef<CameraRef>(null);
@@ -133,6 +136,10 @@ export function DayMap({ dayRef, schedule, full, selected, onSelect, focus, vari
           onClose={() => onSelect(null)}
           small
           onExtra={onExtra}
+          stopExtra={(ref) => {
+            const item = schedule.items.find((each) => each.ref === ref);
+            return item === undefined ? null : <EndPointLine item={item} weather={endWeather?.[ref]} />;
+          }}
           guide={(() => {
             const item = guides?.get(pin.placeRef);
             return item === undefined || onGuide === undefined ? undefined : { onRead: () => onGuide(item, false), onListen: () => onGuide(item, true) };

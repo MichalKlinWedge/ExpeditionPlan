@@ -950,7 +950,7 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
       {/* Mapa dnia nad punktami planu: numer pinezki przewija w dół do punktu, karta punktu — z powrotem do mapy. */}
       {schedule && (
         <View onLayout={(event) => (mapTop.current = event.nativeEvent.layout.y)}>
-          <DayMap dayRef={dayRef} schedule={schedule} full={map} selected={mapPlace} onSelect={showInPlan} focus={mapFocus} variantsKey={[...active].sort().join()} guides={guides} onGuide={onGuide} extras={extraPins(doc, dayRef, NOTABLE_EXTRAS)} onExtra={(ref) => showExtra(ref.replace(/^extra:/, ''))} onTouching={onMapTouch} />
+          <DayMap dayRef={dayRef} schedule={schedule} full={map} selected={mapPlace} onSelect={showInPlan} focus={mapFocus} variantsKey={[...active].sort().join()} guides={guides} onGuide={onGuide} extras={extraPins(doc, dayRef, NOTABLE_EXTRAS)} onExtra={(ref) => showExtra(ref.replace(/^extra:/, ''))} onTouching={onMapTouch} endWeather={endWeather} />
         </View>
       )}
 

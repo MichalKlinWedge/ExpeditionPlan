@@ -1,6 +1,6 @@
 import type { MapLine, MapPin } from '@expeditionplan/core';
 import { GeoJSONSource, Layer, Marker } from '@maplibre/maplibre-react-native';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Pressable, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { Button } from '@/components/button';
@@ -110,8 +110,8 @@ export type PinGuide = { onRead: () => void; onListen: () => void };
 /** Punkty puli w miejscu: szczegóły (opis, przewodnik) i — dla organizatora/edytora — „Wstaw do dnia…”. */
 export type PinPool = { onOpen: (ref: string) => void; onInsert?: (ref: string) => void };
 
-/** Karta wybranego miejsca: nazwa, punkty z godzinami, punkty z puli, „Nawiguj” (Google Maps), przewodnik i „Zamknij”. */
-export function PinCard({ pin, times, onClose, small = false, guide, pool, onExtra }: { pin: MapPin; times: Map<string, string>; onClose: () => void; small?: boolean; guide?: PinGuide; pool?: PinPool; onExtra?: (ref: string) => void }) {
+/** Karta wybranego miejsca: nazwa, punkty z godzinami (pod punktem — `stopExtra`, np. pogoda w celu), punkty z puli, „Nawiguj” (Google Maps), przewodnik i „Zamknij”. */
+export function PinCard({ pin, times, onClose, small = false, guide, pool, onExtra, stopExtra }: { pin: MapPin; times: Map<string, string>; onClose: () => void; small?: boolean; guide?: PinGuide; pool?: PinPool; onExtra?: (ref: string) => void; stopExtra?: (ref: string) => ReactNode }) {
   return (
     <View style={styles.block}>
       <ThemedText type="smallBold" style={small ? undefined : styles.title}>
@@ -120,9 +120,12 @@ export function PinCard({ pin, times, onClose, small = false, guide, pool, onExt
         {pin.extra ? ' · ★ po drodze i w pobliżu' : ''}
       </ThemedText>
       {pin.stops.map((stop) => (
-        <ThemedText key={stop.ref} type="small" themeColor="textSecondary">
-          {stop.n}. {times.get(stop.ref) ?? ''} {stop.title}
-        </ThemedText>
+        <Fragment key={stop.ref}>
+          <ThemedText type="small" themeColor="textSecondary">
+            {stop.n}. {times.get(stop.ref) ?? ''} {stop.title}
+          </ThemedText>
+          {stopExtra?.(stop.ref)}
+        </Fragment>
       ))}
       {pool &&
         pin.pool?.map((each) => (
