@@ -82,6 +82,8 @@ type Props = {
   placeMemories?: Record<string, PlaceMemorySummary>;
   /** Dopiski uczestników przy punktach i noclegu (PIN, adres, telefon); link publiczny bez nich. */
   memos?: WebMemos;
+  /** Organizator i edytor (bez trybu edycji): odhaczanie punktów w trwającym i minionym dniu (`schedule_events` `done`). */
+  canCheck?: boolean;
 };
 
 /**
@@ -99,7 +101,7 @@ export function PlanPageGrid({ header, actions, children }: { header: ReactNode;
   );
 }
 
-export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, guided, guidedOnly = false, initialDay, bookingDocuments, beside = false, extrasAi = false, placeMemories, memos }: Props) {
+export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, guided, guidedOnly = false, initialDay, bookingDocuments, beside = false, extrasAi = false, placeMemories, memos, canCheck = false }: Props) {
   useRefreshOnReturn();
   const { inputs } = state;
   const [doc, setDoc] = useState(state.doc);
@@ -124,7 +126,42 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
     saveChosenVariants(tripId, next);
   };
   const variants = useMemo(() => ({ ...inputs.activeVariants, ...overrides }), [inputs.activeVariants, overrides]);
-  const options = { scenario, activeVariants: variants, delays: inputs.delays, skipRefs: inputs.skipRefs, done: inputs.done, pulled: inputs.pulled };
+  // Odhaczenia z tej karty, zanim strona wczyta je z bazy: `ref` → wpis albo `null` (cofnięte).
+  // Chwila otwarcia planu — do sprawdzenia, czy dzień już trwa albo minął (używana dopiero po hydratacji).
+  const [openedAt] = useState(() => Date.now());
+  const [doneHere, setDoneHere] = useState<Record<string, { itemRef: string; at: number; asPlanned?: true } | null>>({});
+  const done = useMemo(() => {
+    const all = new Map(inputs.done.map((each) => [each.itemRef, each]));
+    for (const [ref, each] of Object.entries(doneHere)) {
+      if (each === null) all.delete(ref);
+      else all.set(ref, each);
+    }
+    return [...all.values()];
+  }, [inputs.done, doneHere]);
+  const options = { scenario, activeVariants: variants, delays: inputs.delays, skipRefs: inputs.skipRefs, done, pulled: inputs.pulled };
+  /**
+   * Odhaczenie punktu (albo cofnięcie) — zdarzenie dnia prosto z przeglądarki, jak z telefonu: trwający punkt kończy
+   * się teraz (jak „✓ Zrobione”), miniony, przyszły i postój w trasie dostają tylko znak (`asPlanned`, godziny bez zmian).
+   */
+  const checkDone = (dayRef: string, item: DaySchedule["items"][number]) => {
+    const now = Date.now();
+    const undo = item.done === true;
+    const asPlanned = item.routeStop === true || !(item.start <= now && now < item.end);
+    const entry = undo ? null : { itemRef: item.ref, at: now, ...(asPlanned ? { asPlanned: true as const } : {}) };
+    const before = doneHere;
+    setDoneHere({ ...doneHere, [item.ref]: entry });
+    setSaving((current) => ({ pending: current.pending + 1 }));
+    void Promise.resolve(
+      createClient()
+        .from("schedule_events")
+        .insert({ id: uuidv7(), trip_id: tripId, day_id: ids[dayRef] ?? null, item_id: ids[item.ref] ?? null, kind: "done", payload: undo ? { undo: true } : asPlanned ? { asPlanned: true } : {}, occurred_at: new Date(now).toISOString() }),
+    ).then(({ error }) => {
+      if (error) {
+        setDoneHere(before);
+        setSaving((current) => ({ pending: current.pending - 1, error: `Nie zapisano odhaczenia: ${error.message}` }));
+      } else setSaving((current) => ({ pending: current.pending - 1, ok: true }));
+    });
+  };
   const places = new Map(doc.places.map((place) => [place.ref, place]));
   const pool = doc.items.filter((item) => item.dayRef === undefined);
   // Prognoza Open-Meteo z przeglądarki (limit per IP); dni poza horyzontem 16 dni jej nie mają.
@@ -492,7 +529,9 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
               guided={guided}
               guidedOnly={guidedOnly}
               onBooking={bookingDocuments ? setOpenBooking : null}
-              field={fieldLog(doc, mapDay.ref, inputs)}
+              field={fieldLog(doc, mapDay.ref, { ...inputs, done })}
+              // Dzień trwa albo minął (data dnia w jego strefie) — dopiero po hydratacji, bo zegar jest w przeglądarce.
+              onCheck={canCheck && hydrated && mapDay.date <= instantToZoned(openedAt, mapDay.tz).date ? (item) => checkDone(mapDay.ref, item) : undefined}
               fieldVariants={inputs.activeVariants}
               extrasAi={canEdit && extrasAi && !guidedOnly}
               placeMemories={placeMemories}
@@ -987,6 +1026,8 @@ type DayProps = {
   placeMemories?: Record<string, PlaceMemorySummary>;
   /** Dopiski przy punktach i noclegu; `open` — okno dopisków. */
   memos?: { list: PlanMemo[]; open: (subject: MemoSubject) => void };
+  /** Pole do odhaczenia przy punktach (trwający albo miniony dzień, organizator i edytor). */
+  onCheck?: (item: DaySchedule["items"][number]) => void;
 };
 
 /**
@@ -1028,7 +1069,7 @@ function BookingButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, endWeather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos }: DayProps) {
+function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, endWeather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos, onCheck }: DayProps) {
   const day = doc.days.find((each) => each.ref === dayRef)!;
   const [editing, setEditing] = useState<string | null>(null);
   const hydrated = useHydrated();
@@ -1154,6 +1195,16 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                   <span aria-hidden="true" className={`absolute top-1.5 -left-[7px] size-3 rounded-full ring-2 ring-white dark:ring-zinc-900 ${DOT[item.kind] ?? "bg-zinc-400"}`} />
                 )}
                 <div className={`flex gap-3 ${item.done ? "opacity-60" : ""}`}>
+                  {onCheck && (
+                    <input
+                      type="checkbox"
+                      checked={item.done === true}
+                      onChange={() => onCheck(item)}
+                      aria-label={`${item.done ? "Cofnij odhaczenie" : "Zrobione"}: ${item.title}`}
+                      title={item.done ? "Cofnij odhaczenie" : "Zrobione — trwający punkt kończy się teraz, inne dostają tylko znak"}
+                      className="mt-0.5 size-4 shrink-0 cursor-pointer"
+                    />
+                  )}
                   {dnd && source && (
                     <span className="-ml-3 w-3">
                       <DragHandle onStart={(event) => dnd.start(item.ref, event)} onEnd={dnd.end} />

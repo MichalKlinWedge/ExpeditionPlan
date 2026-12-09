@@ -178,6 +178,7 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
         extrasAi={aiDenied === null}
         placeMemories={placeMemories}
         memos={{ tripId: id, list: memos, userId, canEditAll: canEdit }}
+        canCheck={canEdit}
       />
     </PlanPageGrid>
   );
