@@ -970,7 +970,9 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
             type="backgroundElement"
             style={[styles.item, { borderColor: theme.backgroundSelected, borderLeftColor: KIND_COLOR[item.kind] ?? theme.textSecondary }, item.child && styles.child, item.done && styles.itemDone]}>
             {/* Karta prowadzi na mapę, a nazwa — do szczegółów. */}
-            <Pressable accessible={false} disabled={!pinOf.has(item.ref)} onPress={() => showOnMap(item.ref)} style={styles.itemBody}>
+            {/* Bez pinezki karta nie ma `onPress` zamiast `disabled`: wyłączony Pressable na Androidzie gasi też dotknięcia
+                pola „zrobione” i nazwy w środku (przejazdy, postoje w trasie, odprawa, lot). */}
+            <Pressable accessible={false} onPress={pinOf.has(item.ref) ? () => showOnMap(item.ref) : undefined} style={styles.itemBody}>
               {/* Godziny, a w prawym górnym rogu — rezerwacja punktu. */}
               <View style={styles.timeRow}>
                 {onCheck && (
@@ -1104,7 +1106,7 @@ function Day({ state, dayRef, scenario, variants, onChoose, voting, top, actions
           type="backgroundElement"
           onLayout={(event) => cardTops.current.set(LODGING_STOP, event.nativeEvent.layout.y)}
           style={[styles.item, { borderColor: theme.backgroundSelected, borderLeftColor: LODGING }]}>
-          <Pressable accessible={false} disabled={!pinOf.has(LODGING_STOP)} onPress={() => showOnMap(LODGING_STOP)} style={styles.itemBody}>
+          <Pressable accessible={false} onPress={pinOf.has(LODGING_STOP) ? () => showOnMap(LODGING_STOP) : undefined} style={styles.itemBody}>
             {(lodging.booking?.checkInFrom || (lodging.booking && onBooking)) && (
               <View style={styles.timeRow}>
                 <ThemedText style={[styles.time, styles.timeText, { color: theme.text }]}>{lodging.booking?.checkInFrom ? `od ${lodging.booking.checkInFrom}` : ''}</ThemedText>
