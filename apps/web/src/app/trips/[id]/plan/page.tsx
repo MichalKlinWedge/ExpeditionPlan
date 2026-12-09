@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { checkLegEnds, dayChip, dayPrograms, DRAFT_PREFIX, type GuideRow, guideFor, isDraft, LEG_END_SOURCE, placesOffMap, vaultDocument, type VaultDocument } from "@expeditionplan/core";
+import { checkLegEnds, dayChip, dayPrograms, DRAFT_PREFIX, type GuideRow, guideFor, isDraft, LEG_END_SOURCE, memoriesOf, memorySummary, type PlaceMemoryRow, type PlaceMemorySummary, placesOffMap, vaultDocument, type VaultDocument, memosFromRows } from "@expeditionplan/core";
 import { dbLoadError, type PullPayload, refIndex, stateFromPayload } from "@expeditionplan/sync";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -42,11 +42,13 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
   const { id } = await params;
   const wantsEdit = await editMode();
   const { day } = await searchParams;
-  const { supabase } = await requireUser(`/trips/${id}/plan`);
-  const [{ data, error }, membership, aiDenied] = await Promise.all([
+  const { supabase, userId } = await requireUser(`/trips/${id}/plan`);
+  // Pamięć miejsc (RLS: moje wpisy i te o miejscach z moich wyjazdów) — oceny przy punktach; jej błąd nie blokuje planu.
+  const [{ data, error }, membership, aiDenied, memories] = await Promise.all([
     supabase.rpc("pull_changes", { p_trip: id, p_since: 0 }),
     supabase.from("my_trips").select("role").eq("id", id).maybeSingle(),
     aiAccessError(),
+    supabase.from("place_memories").select("id, user_id, author_name, name, lat, lng, verdict, note, updated_at").limit(5000),
   ]);
   if (error) return <p className="text-sm msg-error">{dbLoadError(error)}</p>;
   if (data === null) notFound();
@@ -66,6 +68,17 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
     const placeRef = item.leg?.toPlaceRef ?? item.placeRef;
     return guideFor(guides, ids[item.ref], placeRef === undefined ? undefined : ids[placeRef]) === null ? [] : [item.ref];
   });
+  // Oceny „warto / nie warto” i notatki miejsc planu (`placeRef` → podsumowanie), tylko miejsca z jakimś wpisem.
+  const memoryRows: PlaceMemoryRow[] = memories.data ?? [];
+  const placeMemories: Record<string, PlaceMemorySummary> = Object.fromEntries(
+    state.doc.places.flatMap((place) => {
+      const at: [number, number] | undefined = place.lat !== undefined && place.lng !== undefined ? [place.lng, place.lat] : undefined;
+      const summary = memorySummary(memoriesOf({ name: place.name, ...(at ? { at } : {}) }, memoryRows), userId);
+      return summary.entries.length > 0 ? [[place.ref, summary]] : [];
+    }),
+  );
+  // Dopiski uczestników (PIN, adres, telefon) przy punktach i noclegu — dopisuje każdy członek wyjazdu.
+  const memos = memosFromRows((data as PullPayload).tables.plan_memos ?? [], new Map(Object.entries(ids).map(([ref, rowId]) => [rowId, ref])));
   // Dokumenty rezerwacji z sejfu do okna rezerwacji (RLS już odcięło te, których ktoś nie widzi).
   const bookingDocuments = ((data as PullPayload).tables.documents ?? []).map((row) => vaultDocument(row as Record<string, unknown>)).filter((each): each is VaultDocument => each !== null && each.bookingId !== null);
   // Szkic AI to osobny wyjazd: pasek mówi, że plan, z którego powstał, jest nietknięty, i prowadzi do porównania.
@@ -163,6 +176,8 @@ async function Plan({ params, searchParams }: { params: Promise<{ id: string }>;
         initialDay={typeof day === "string" ? day : undefined}
         bookingDocuments={bookingDocuments}
         extrasAi={aiDenied === null}
+        placeMemories={placeMemories}
+        memos={{ tripId: id, list: memos, userId, canEditAll: canEdit }}
       />
     </PlanPageGrid>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { activeVariants as resolveVariants, addItem, addItemAtPin, addPoolItem, bookingDetails, extraPins, itemExtras, dayChip, dayItems, dayLabel, dayLodging, dayMap, dayGaps, type DaySchedule, daySunMarks, type DayWeather, documentProblem as problem, dropItem, fetchWeather, fieldLog, type FieldLog, flightLine, flightOf, formatMinutes, hasFieldLog, hasScenarios, instantToZoned, isTransit, ITEM_KIND, itemIcon, type KindChoice, kindChoices, kindPatch, planLegLine, linkTicket, localToday, LODGING_STOP, mapCoverage, missingOnMap, movePlace, moveToDay, moveWithinDay, type PlanEdit as Edit, type PlanItem as Item, proposeCuts, removeItemClosingGap, routeStopsLabel, routeStopTarget, routeStopTime, type Scenario, scheduleDay, setRouteStop, SLACK_LABEL, ticketBookings, ticketChoices, transitLines, type TripDocument, unlinkTicket, updateItem, type VaultDocument, WEATHER_ATTRIBUTION, weatherAlerts, weatherIcon, weatherLine, weatherPoints, weatherVariantHint } from "@expeditionplan/core";
+import { activeVariants as resolveVariants, addItem, addItemAtPin, addPoolItem, bookingDetails, extraPins, itemExtras, dayChip, dayItems, dayLabel, dayLodging, dayMap, dayGaps, type DaySchedule, daySunMarks, type DayWeather, documentProblem as problem, dropItem, fetchWeather, fieldLog, type FieldLog, flightLine, flightOf, formatMinutes, hasFieldLog, hasScenarios, instantToZoned, isTransit, ITEM_KIND, itemIcon, type KindChoice, kindChoices, kindPatch, planLegLine, linkTicket, localToday, LODGING_STOP, mapCoverage, missingOnMap, movePlace, moveToDay, moveWithinDay, type PlanEdit as Edit, type PlanItem as Item, proposeCuts, removeItemClosingGap, routeStopsLabel, routeStopTarget, routeStopTime, type Scenario, scheduleDay, setRouteStop, SLACK_LABEL, ticketBookings, ticketChoices, transitLines, type TripDocument, unlinkTicket, updateItem, type VaultDocument, WEATHER_ATTRIBUTION, weatherAlerts, weatherIcon, weatherLine, weatherPoints, weatherVariantHint, PLACE_VERDICT, type PlaceMemorySummary, plural, verdictLabel, itemMemos, lodgingMemoTarget, memosFor, type PlanMemo } from "@expeditionplan/core";
 import { savePlanEdit, saveRulesEdit, type TripState, uuidv7 } from "@expeditionplan/sync";
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -18,6 +18,8 @@ import { ItemPlaceEditor } from "@/components/item-place";
 import { highlightRoute, type LatLng, PlanMap } from "@/components/plan-map";
 import { itemRouteLinks, RouteSiteLink } from "@/components/route-site-link";
 import { IconAction } from "@/components/icon-action";
+import { VERDICT_ICON } from "@/components/place-memory";
+import { MemoDialog, MemoLines, type MemoSubject, type WebMemos } from "@/components/plan-memos";
 import { readChosenVariants, saveChosenVariants, shareChosenVariants } from "@/lib/plan-variants";
 import { EMPTY_POOL_QUERY, guideCount, POOL_FILTER, POOL_GROUP, POOL_GUIDE, poolCount, type PoolFilter, type PoolGroupBy, poolGroups, type PoolGuide, type PoolQuery } from "@/lib/pool";
 import { useExtraFilter } from "@/lib/extra-filter";
@@ -75,6 +77,10 @@ type Props = {
   beside?: boolean;
   /** „Po drodze i w pobliżu”: szukanie z AI (dostęp do AI); i tak tylko w edycji. */
   extrasAi?: boolean;
+  /** Oceny i notatki z pamięci miejsc (`placeRef` → `memorySummary`); link publiczny bez nich. */
+  placeMemories?: Record<string, PlaceMemorySummary>;
+  /** Dopiski uczestników przy punktach i noclegu (PIN, adres, telefon); link publiczny bez nich. */
+  memos?: WebMemos;
 };
 
 /**
@@ -92,7 +98,7 @@ export function PlanPageGrid({ header, actions, children }: { header: ReactNode;
   );
 }
 
-export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, guided, guidedOnly = false, initialDay, bookingDocuments, beside = false, extrasAi = false }: Props) {
+export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, guided, guidedOnly = false, initialDay, bookingDocuments, beside = false, extrasAi = false, placeMemories, memos }: Props) {
   useRefreshOnReturn();
   const { inputs } = state;
   const [doc, setDoc] = useState(state.doc);
@@ -101,6 +107,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
   const [scenario, setScenario] = useState<Scenario>("optimistic");
   // Okno rezerwacji otwarte z punktu planu (`ref` rezerwacji).
   const [openBooking, setOpenBooking] = useState<string | null>(null);
+  const [memoSubject, setMemoSubject] = useState<MemoSubject | null>(null);
   const openDetails = openBooking === null ? null : bookingDetails(doc, openBooking, localToday());
   const hydrated = useHydrated();
   // Wybrany wariant zostaje na czas tej karty przeglądarki: powrót z karty punktu i zapis odświeżają widok od nowa.
@@ -455,6 +462,8 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
               field={fieldLog(doc, mapDay.ref, inputs)}
               fieldVariants={inputs.activeVariants}
               extrasAi={canEdit && extrasAi && !guidedOnly}
+              placeMemories={placeMemories}
+              memos={memos === undefined || guidedOnly ? undefined : { list: memos.list, open: setMemoSubject }}
             />
           )}
           {Object.keys(weather).length > 0 && <p className="text-xs text-zinc-500">{WEATHER_ATTRIBUTION}</p>}
@@ -519,6 +528,7 @@ export function PlanView({ state, tripId, ids: initialIds, canEdit, itemBase, gu
       {openDetails && bookingDocuments && (
         <BookingDialog tripId={tripId} details={openDetails} documents={bookingDocuments.filter((each) => ids[openDetails.booking.ref] !== undefined && each.bookingId === ids[openDetails.booking.ref])} onClose={() => setOpenBooking(null)} />
       )}
+      {memoSubject !== null && memos !== undefined && <MemoDialog memos={memos} subject={memoSubject} onClose={() => setMemoSubject(null)} />}
     </div>
   );
 }
@@ -939,7 +949,28 @@ type DayProps = {
   fieldVariants: Record<string, string>;
   /** Szukanie „po drodze i w pobliżu” z AI (edycja + dostęp do AI). */
   extrasAi: boolean;
+  placeMemories?: Record<string, PlaceMemorySummary>;
+  /** Dopiski przy punktach i noclegu; `open` — okno dopisków. */
+  memos?: { list: PlanMemo[]; open: (subject: MemoSubject) => void };
 };
+
+/**
+ * Oceny miejsca przy punkcie planu: 👍 i 👎 z liczbą osób, 📝 przy samych notatkach; podpowiedź wymienia wpisy.
+ * Moja ocena jest pogrubiona. Prowadzi do miejsca na stronie „Miejsca”, gdzie się ocenia.
+ */
+function MemoryBadge({ memory, href }: { memory: PlaceMemorySummary; href: string }) {
+  const tip = memory.entries
+    .map((entry) => `${entry.mine ? "Ty" : entry.author}${entry.verdict ? `: ${VERDICT_ICON[entry.verdict]} ${PLACE_VERDICT[entry.verdict]}` : ""}${entry.note ? ` — ${entry.note}` : ""}`)
+    .join("\n");
+  const notes = memory.entries.filter((entry) => entry.note).length;
+  return (
+    <Link href={href} title={`Ocena miejsca\n${tip}`} aria-label={`Ocena miejsca: ${verdictLabel(memory) ?? plural(notes, ["notatka", "notatki", "notatek"])}`} className="btn-mini ml-1.5 tabular-nums">
+      {memory.worth > 0 && <span className={memory.mine?.verdict === "worth" ? "font-bold" : ""}>{VERDICT_ICON.worth} {memory.worth}</span>}
+      {memory.notWorth > 0 && <span className={`${memory.worth > 0 ? "ml-1" : ""} ${memory.mine?.verdict === "not_worth" ? "font-bold" : ""}`}>{VERDICT_ICON.not_worth} {memory.notWorth}</span>}
+      {memory.worth + memory.notWorth === 0 && <span>📝 {notes}</span>}
+    </Link>
+  );
+}
 
 /** Kolor kropki na osi dnia według rodzaju punktu. */
 const DOT: Record<string, string> = {
@@ -962,7 +993,7 @@ function BookingButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi }: DayProps) {
+function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, onRules, dnd, numbers, selected, onSelect, weather, tripId, itemBase, guided, guidedOnly, onBooking, field, fieldVariants, extrasAi, placeMemories, memos }: DayProps) {
   const day = doc.days.find((each) => each.ref === dayRef)!;
   const [editing, setEditing] = useState<string | null>(null);
   const hydrated = useHydrated();
@@ -978,6 +1009,7 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
   const byRef = new Map(doc.items.map((item) => [item.ref, item]));
   const base = day.baseRef === undefined ? undefined : places.get(day.baseRef)?.name;
   const lodging = dayLodging(doc, dayRef);
+  const lodgingTarget = lodging === null ? null : lodgingMemoTarget(lodging);
   const sun = schedule?.facts.sun;
   // Wschód i zachód w godzinach planu: linia między punktami w miejscu tej godziny.
   // Do tego wolny czas między punktami; oba znaczniki po kolei godzin.
@@ -1136,6 +1168,12 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                           <ArticleIcon className="size-3.5" />
                         </span>
                       ))}
+                    {(() => {
+                      // Ocena miejsca punktu (przejazd: cel) z pamięci miejsc — przejście do „Miejsc”, gdzie się głosuje.
+                      const placeRef = source?.leg?.toPlaceRef ?? source?.placeRef;
+                      const memory = placeRef === undefined ? undefined : placeMemories?.[placeRef];
+                      return memory === undefined || tripId === undefined ? null : <MemoryBadge memory={memory} href={`/trips/${tripId}/places?miejsce=${encodeURIComponent(placeRef!)}&wroc=${encodeURIComponent(`/trips/${tripId}/plan?day=${dayRef}`)}`} />;
+                    })()}
                     {/* Rodzaj punktu mówi ikona przed tytułem; nazwa rodzaju tylko gdy ikony nie ma. */}
                     <span className="text-zinc-500">
                       {source === undefined ? ` · ${ITEM_KIND[item.kind]}` : ""}
@@ -1228,6 +1266,14 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                 )}
                 {leg && <p className="ml-31 text-xs text-zinc-500">{leg}</p>}
                 {routeStopsLabel(item) && <p className="ml-31 text-xs font-medium text-zinc-600 dark:text-zinc-400">{routeStopsLabel(item)}</p>}
+                {memos && source && (
+                  <div className="ml-31">
+                    <MemoLines
+                      memos={itemMemos(memos.list, source)}
+                      onOpen={() => memos.open({ target: { itemRef: source.ref }, title: item.title, ...(source.placeRef !== undefined ? { placeRef: source.placeRef, placeName: places.get(source.placeRef)?.name } : {}) })}
+                    />
+                  </div>
+                )}
                 {warnings.map((warning, index) => (
                   <p key={index} className={`ml-31 text-xs ${warning.severity === "hard" ? "msg-error" : "text-amber-600"}`}>
                     {warning.severity === "hard" ? "⚠ " : "· "}
@@ -1325,8 +1371,18 @@ function Day({ doc, dayRef, options, active, onChoose, places, actions, onPin, o
                     </span>
                   )}
                   {!lodging.onMap && onPin && lodging.placeRef && <PinButton onClick={() => onPin(lodging.placeRef!, lodging.name)} />}
+                  {memos && lodgingTarget !== null && memosFor(memos.list, lodgingTarget).length === 0 && (
+                    <button type="button" onClick={() => memos.open({ target: lodgingTarget, title: `Nocleg: ${lodging.name}` })} title="PIN do drzwi, kod do skrzynki, dokładny adres, telefon do gospodarza" className="btn-mini ml-1.5">
+                      📝 dopisek
+                    </button>
+                  )}
                 </span>
               </div>
+              {memos && lodgingTarget !== null && (
+                <div className="ml-31">
+                  <MemoLines memos={memosFor(memos.list, lodgingTarget)} onOpen={() => memos.open({ target: lodgingTarget, title: `Nocleg: ${lodging.name}` })} />
+                </div>
+              )}
             </li>
           )}
           {dnd?.dragging && (
