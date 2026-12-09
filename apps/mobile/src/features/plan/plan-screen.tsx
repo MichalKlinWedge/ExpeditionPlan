@@ -627,10 +627,10 @@ Na mapie ${coverage.places.onMap} z ${coverage.places.total} miejsc${coverage.le
                   }}
                   guided={trip === null ? undefined : new Set(trip.state.doc.items.filter((each) => itemGuide(trip, each) !== null).map((each) => each.ref))}
                   onMapTouch={setMapTouch}
-                  // Dzień trwa: punkty odhacza się na liście. Trwający kończy się teraz (jak „✓ Zrobione”
+                  // Dzień trwa albo minął: punkty odhacza się na liście. Trwający kończy się teraz (jak „✓ Zrobione”
                   // w karcie „Teraz”), a miniony, przyszły i postój w trasie — tylko znak, bez zmiany godzin.
                   onCheck={
-                    signedIn && canAct && instantToZoned(now, day.tz).date === day.date
+                    signedIn && canAct && day.date <= instantToZoned(now, day.tz).date
                       ? (item) =>
                           record(
                             day.ref,
@@ -757,7 +757,7 @@ type DayProps = {
   onExtraDetails?: (item: PlanItem) => void;
   /** Palec na mapie dnia i po jego podniesieniu (`DayMap.onTouching`). */
   onMapTouch?: (touching: boolean) => void;
-  /** Dzień trwa, a użytkownik może zapisywać zdarzenia: pole do odhaczenia przy każdym punkcie. */
+  /** Dzień trwa albo minął, a użytkownik może zapisywać zdarzenia: pole do odhaczenia przy każdym punkcie. */
   onCheck?: (item: DaySchedule['items'][number]) => void;
 };
 
@@ -1264,7 +1264,7 @@ const styles = StyleSheet.create({
   time: { fontSize: 15, lineHeight: 20, fontWeight: 800, fontVariant: ['tabular-nums'] },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   timeText: { flex: 1 },
-  // Pole do odhaczenia w trwającym dniu — duże (44 px), jak przy zadaniach; zrobiony punkt przygaszony.
+  // Pole do odhaczenia w trwającym i minionym dniu — duże (44 px), jak przy zadaniach; zrobiony punkt przygaszony.
   check: { width: 44, height: 44, marginVertical: -Spacing.two, marginLeft: -Spacing.two, alignItems: 'center', justifyContent: 'center' },
   checkMark: { fontSize: 26, lineHeight: 30 },
   itemDone: { opacity: 0.6 },
